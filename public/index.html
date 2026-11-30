@@ -148,7 +148,7 @@
         <div class="footer-links"><a href="#collection">SHOP</a><a href="#story">ABOUT JACOH</a><a href="/customer-inquiries">ACCOUNT / INQUIRIES</a><a href="mailto:hello@jacoh.apparel">CONTACT</a></div>
         <a class="back-top" href="#top" aria-label="Back to top">↑</a>
       </div>
-      <div class="footer-bottom"><span>© 2026 JACOH APPAREL</span><span>TALISAY CITY, PHILIPPINES</span><span class="demo-note">LIVE CATALOG · CASH ON DELIVERY</span></div>
+      <div class="footer-bottom"><span>© 2026 JACOH APPAREL</span><span>TALISAY CITY, PHILIPPINES</span><span class="demo-note">LIVE CATALOG · SECURE CHECKOUT</span></div>
     </footer>
 
     <main class="customer-inquiries-page" id="customer-inquiries-page" hidden></main>
@@ -224,11 +224,12 @@
             <fieldset>
               <legend>04 / PAYMENT</legend>
               <label class="payment-choice"><input type="radio" name="payment" value="cash_on_delivery" checked /><span class="radio-dot"></span><span><strong>CASH ON DELIVERY</strong><small>Pay your courier upon delivery</small></span><b>₱</b></label>
+              <label class="payment-choice" id="online-payment-choice" hidden><input type="radio" name="payment" value="paymongo" /><span class="radio-dot"></span><span><strong>ONLINE PAYMENT</strong><small id="online-payment-methods">Secure checkout</small></span><b>↗</b></label>
             </fieldset>
             <div class="checkout-error" id="checkout-message" role="alert" hidden></div>
             <button class="solid-button place-order" type="submit">PLACE ORDER <span>↗</span></button>
-            <p class="privacy-note">Your order and delivery details are saved securely for fulfillment. Payment is due at delivery.</p>
-            <p class="privacy-note">Cash on delivery: cancelling or refusing your parcel once it is out for delivery will suspend your account for 3 months.</p>
+            <p class="privacy-note">Your order and delivery details are saved securely for fulfillment.</p>
+            <p class="privacy-note" id="cod-penalty-note">Cash on delivery: cancelling or refusing your parcel once it is out for delivery will suspend your account for 3 months.</p>
           </form>
         </div>
         <aside class="checkout-summary">
