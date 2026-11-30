@@ -497,3 +497,6 @@ body.customer-inquiries-active > :not(#customer-inquiries-page) { display: none 
 
 .workspace-content .status-out_for_delivery { color: #6a4a12; background: #f5e8c8; }
 .status-out_for_delivery { color: #6a4a12; background: #f5e8c8; }
+
+
+.workspace-content .status-awaiting_payment, .status-awaiting_payment { color: #74540d; background: #fff2d4; }
