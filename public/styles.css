@@ -486,3 +486,6 @@ button:disabled { opacity: .55; cursor: not-allowed !important; }
 /* Logistics partner choices at checkout */
 .logistics-options { display: grid; gap: 8px; }
 .logistics-fieldset .payment-choice { position: relative; }
+
+
+.payment-choice[hidden] { display: none; }
