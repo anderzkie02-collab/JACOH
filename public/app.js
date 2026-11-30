@@ -832,29 +832,34 @@ async function handlePaymentReturn(returnState) {
 }
 
 async function loadOnlinePaymentOptions() {
-  const choice = document.getElementById("online-payment-choice");
-  const methods = document.getElementById("online-payment-methods");
-  if (!choice || !methods) return;
+  const choices = document.getElementById("online-payment-choices");
+  if (!choices) return;
+  choices.hidden = true;
   try {
     const options = await window.JacohAPI.request("/api/payments/options");
-    choice.hidden = !options.enabled;
-    const label = choice.querySelector("strong");
-    if (label) label.textContent = options.testMode ? "TEST ONLINE PAYMENT" : "ONLINE PAYMENT";
-    const availableMethods = (options.methods || []).map((method) => options.labels?.[method] || method).join(" · ");
-    methods.textContent = options.testMode
-      ? "DEMO ONLY — no money charged. " + availableMethods
-      : availableMethods ? "Pay securely with " + availableMethods : "Secure checkout";
+    if (!options.enabled) return;
+    const descriptions = {
+      gcash: "Continue to GCash checkout",
+      paymaya: "Continue to Maya checkout",
+      qrph: "QR Ph for participating bank and e-wallet apps"
+    };
+    choices.innerHTML = (options.methods || []).map((method) => {
+      const label = options.labels?.[method] || method;
+      const description = descriptions[method] || "Continue to secure checkout";
+      const note = options.testMode ? "TEST MODE — use the PayMongo simulator; no money charged. " : "";
+      return `<label class="payment-choice"><input type="radio" name="payment" value="paymongo" data-payment-channel="${escapeHTML(method)}" /><span class="radio-dot"></span><span><strong>${escapeHTML(label)}</strong><small>${escapeHTML(note + description)}</small></span><b>↗</b></label>`;
+    }).join("");
+    choices.hidden = !choices.querySelector('input[name="payment"]');
   } catch {
-    choice.hidden = true;
+    choices.hidden = true;
   }
 }
 
-document.querySelectorAll('input[name="payment"]').forEach((radio) => {
-  radio.addEventListener("change", () => {
-    const online = document.querySelector('input[name="payment"]:checked')?.value === "paymongo";
-    const codNote = document.getElementById("cod-penalty-note");
-    if (codNote) codNote.hidden = online;
-  });
+document.getElementById("checkout-form").addEventListener("change", (event) => {
+  if (!event.target.matches('input[name="payment"]')) return;
+  const online = event.target.value === "paymongo";
+  const codNote = document.getElementById("cod-penalty-note");
+  if (codNote) codNote.hidden = online;
 });
 
 document.getElementById("checkout-form").addEventListener("submit", async (event) => {
@@ -870,7 +875,9 @@ document.getElementById("checkout-form").addEventListener("submit", async (event
     const result = await window.JacohAPI.request("/api/orders", { method: "POST", body: JSON.stringify({
       name: `${values.get("firstName")} ${values.get("lastName")}`.trim(), email: values.get("email"), phone: values.get("phone"),
       address: values.get("address"), city: values.get("city"), postalCode: values.get("postal"), notes: values.get("notes"),
-      paymentMethod: values.get("payment") || "cash_on_delivery", logisticsProvider: values.get("logistics") || "", idempotencyKey: state.pendingOrderReference,
+      paymentMethod: values.get("payment") || "cash_on_delivery",
+      paymentChannel: form.querySelector('input[name="payment"]:checked')?.dataset.paymentChannel || null,
+      logisticsProvider: values.get("logistics") || "", idempotencyKey: state.pendingOrderReference,
       items: state.cart.map((item) => ({ id: item.id, size: item.size, color: item.color, quantity: item.quantity }))
     }) });
     if (!result.receipt?.items?.length) throw new Error("Your order was saved, but its receipt could not be loaded. Retry to retrieve the saved order without placing it again.");

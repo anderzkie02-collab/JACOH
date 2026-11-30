@@ -32,3 +32,9 @@ Set `PAYMONGO_MODE=test`, a matching `sk_test_...` key, the test webhook signing
 Test mode is the default and rejects a live key. Real payments require explicitly setting `PAYMONGO_MODE=live` and matching live API and webhook credentials. Secrets stay server-side.
 
 Checkout and receipts label test payments. Test order IDs start with `JH-TEST-` so their mode persists after configuration changes. They are excluded from sales totals and OLAP sales imports. Test orders still reserve inventory and appear in the order list; do not ship them as paid purchases. Cancel them after demonstrations to release stock. The Production cron cleans up old unpaid checkouts.
+
+## Individual online payment choices
+
+Set `PAYMONGO_PAYMENT_METHODS=gcash,paymaya,qrph` to show GCash, Maya, and QR Ph as separate checkout options. The API validates the selected channel and creates a hosted session restricted to it. The selected channel is included in checkout idempotency and PayMongo session metadata. Existing pending checkout links remain usable.
+
+QR Ph supports participating bank and e-wallet apps; it is not a separate manual bank transfer. GCash and Maya must be available for the PayMongo account and mode. Keep `PAYMONGO_MODE=test` and the existing test API and webhook credentials. Use PayMongo's test simulator to complete demonstrations; do not scan a test QR with a real banking or wallet app.

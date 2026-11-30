@@ -224,7 +224,7 @@
             <fieldset>
               <legend>04 / PAYMENT</legend>
               <label class="payment-choice"><input type="radio" name="payment" value="cash_on_delivery" checked /><span class="radio-dot"></span><span><strong>CASH ON DELIVERY</strong><small>Pay your courier upon delivery</small></span><b>₱</b></label>
-              <label class="payment-choice" id="online-payment-choice" hidden><input type="radio" name="payment" value="paymongo" /><span class="radio-dot"></span><span><strong>ONLINE PAYMENT</strong><small id="online-payment-methods">Secure checkout</small></span><b>↗</b></label>
+              <div id="online-payment-choices" hidden></div>
             </fieldset>
             <div class="checkout-error" id="checkout-message" role="alert" hidden></div>
             <button class="solid-button place-order" type="submit">PLACE ORDER <span>↗</span></button>

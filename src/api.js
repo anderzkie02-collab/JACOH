@@ -302,7 +302,7 @@ function paymentMatchesOrder(session, order) {
   return { sessionId, paymentId: String(paidPayment.id || ""), amount, currency };
 }
 
-async function ensurePaymongoCheckout(pool, orderId, clientReference) {
+async function ensurePaymongoCheckout(pool, orderId, clientReference, paymentChannel = null) {
   const [rows] = await pool.execute(
     "SELECT o.id,o.status,o.payment_status paymentStatus,o.payment_session_id sessionId,o.payment_checkout_url checkoutUrl,o.total,o.delivery_fee deliveryFee,c.id customerId,rd.customer_name customerName,rd.customer_email email FROM orders o JOIN customers c ON c.id=o.customer_id LEFT JOIN order_receipt_details rd ON rd.order_id=o.id WHERE o.id=? AND o.payment_method='paymongo' LIMIT 1",
     [orderId]
@@ -318,6 +318,7 @@ async function ensurePaymongoCheckout(pool, orderId, clientReference) {
   );
   if (!items.length) throw Object.assign(new Error("The saved payment order has no items."), { statusCode: 409 });
   const checkout = await paymongo.createCheckoutSession({
+    paymentChannel,
     orderId,
     clientReference,
     items: items.map((item) => ({
@@ -841,6 +842,11 @@ async function dispatchApi(request, response, url, pool) {
     const paymentMethod = String(body.paymentMethod || "cash_on_delivery");
     if (!["cash_on_delivery", "paymongo"].includes(paymentMethod)) return fail(response, 400, "Choose an available payment method.", "payment_unavailable");
     if (paymentMethod === "paymongo" && !paymongo.paymentConfiguration().enabled) return fail(response, 503, "Online checkout is not configured yet. Choose cash on delivery or try again later.", "payment_unavailable");
+    const paymentChannel = paymentMethod === "paymongo" && body.paymentChannel
+      ? String(body.paymentChannel).trim().toLowerCase() : null;
+    if (paymentChannel !== null && !paymongo.paymentConfiguration().methods.includes(paymentChannel)) {
+      return fail(response, 400, "Choose an available online payment option.", "payment_unavailable");
+    }
     const logisticsProvider = body.logisticsProvider === undefined || body.logisticsProvider === null || body.logisticsProvider === "" ? null : String(body.logisticsProvider);
     if (logisticsProvider !== null && !logisticsProviders.some((item) => item.id === logisticsProvider)) return fail(response, 400, "Choose one of the available logistics providers.", "invalid_logistics");
     if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 30 || body.items.some((item) => !item || typeof item !== "object" || Array.isArray(item))) return fail(response, 400, "Your bag is empty or invalid.", "invalid_cart");
@@ -848,7 +854,7 @@ async function dispatchApi(request, response, url, pool) {
     if (lines.some((item) => !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 10)) return fail(response, 400, "Each quantity must be between one and ten.", "invalid_quantity");
     const totalsByProduct = new Map();
     for (const line of lines) totalsByProduct.set(line.id, (totalsByProduct.get(line.id) || 0) + line.quantity);
-    const requestHash = digest(JSON.stringify({ name, address, phone, street, city, postal, notes, lines }));
+    const requestHash = digest(JSON.stringify({ name, address, phone, street, city, postal, notes, lines, ...(paymentChannel ? { paymentChannel } : {}) }));
     if (await activeCustomerSuspension(pool, address)) return fail(response, 403, "This customer account is currently disabled and cannot place an order.", "account_suspended");
 
     const [priorOrders] = await pool.execute(
@@ -859,7 +865,7 @@ async function dispatchApi(request, response, url, pool) {
       const prior = priorOrders[0];
       if (prior.requestHash !== requestHash || prior.paymentMethod !== paymentMethod) return fail(response, 409, "This checkout was already submitted. Refresh your bag to continue.", "checkout_already_submitted");
       const checkout = paymentMethod === "paymongo" && prior.paymentStatus === "pending"
-        ? await ensurePaymongoCheckout(pool, prior.id, clientReference)
+        ? await ensurePaymongoCheckout(pool, prior.id, clientReference, paymentChannel)
         : { checkoutUrl: "", paymentStatus: prior.paymentStatus };
       const receipt = await loadOrderReceipt(pool, prior.id);
       return json(response, 200, { ok: true, orderId: prior.id, subtotal: Number(prior.subtotal), deliveryFee: Number(prior.delivery_fee), total: Number(prior.total), paymentMethod, paymentStatus: checkout.paymentStatus, checkoutUrl: checkout.checkoutUrl, receipt });
@@ -910,7 +916,7 @@ async function dispatchApi(request, response, url, pool) {
       }
       await connection.commit();
       const checkout = onlinePayment
-        ? await ensurePaymongoCheckout(pool, orderId, clientReference)
+        ? await ensurePaymongoCheckout(pool, orderId, clientReference, paymentChannel)
         : { checkoutUrl: "", paymentStatus: "due_on_delivery" };
       const receipt = await loadOrderReceipt(pool, orderId);
       return json(response, 201, { ok: true, orderId, subtotal, deliveryFee: shipping, total, paymentMethod, paymentStatus: checkout.paymentStatus, checkoutUrl: checkout.checkoutUrl, receipt });
@@ -924,7 +930,7 @@ async function dispatchApi(request, response, url, pool) {
         if (existing.length && existing[0].requestHash === requestHash && existing[0].paymentMethod === paymentMethod) {
           const prior = existing[0];
           const checkout = paymentMethod === "paymongo" && prior.paymentStatus === "pending"
-            ? await ensurePaymongoCheckout(pool, prior.id, clientReference)
+            ? await ensurePaymongoCheckout(pool, prior.id, clientReference, paymentChannel)
             : { checkoutUrl: "", paymentStatus: prior.paymentStatus };
           const receipt = await loadOrderReceipt(pool, prior.id);
           return json(response, 200, { ok: true, orderId: prior.id, subtotal: Number(prior.subtotal), deliveryFee: Number(prior.delivery_fee), total: Number(prior.total), paymentMethod, paymentStatus: checkout.paymentStatus, checkoutUrl: checkout.checkoutUrl, receipt });

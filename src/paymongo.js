@@ -81,7 +81,12 @@ async function paymongoRequest(path, options = {}) {
   return payload;
 }
 
-async function createCheckoutSession({ orderId, clientReference, items, shipping, total, name, email, customerId }) {
+async function createCheckoutSession({ orderId, clientReference, items, shipping, total, name, email, customerId, paymentChannel = null }) {
+  const available = paymentMethods();
+  if (paymentChannel !== null && !available.includes(paymentChannel)) {
+    throw Object.assign(new Error("Choose an available payment option."), { statusCode: 400 });
+  }
+  const selectedMethods = paymentChannel ? [paymentChannel] : available;
   const origin = appOrigin();
   const successUrl = new URL("/", origin);
   successUrl.searchParams.set("payment", "success");
@@ -110,7 +115,7 @@ async function createCheckoutSession({ orderId, clientReference, items, shipping
         data: {
           attributes: {
             line_items: lineItems,
-            payment_method_types: paymentMethods(),
+            payment_method_types: selectedMethods,
             pass_on_fees: false,
             reference_number: orderId,
             success_url: successUrl.toString(),
@@ -118,7 +123,7 @@ async function createCheckoutSession({ orderId, clientReference, items, shipping
             send_email_receipt: true,
             show_line_items: true,
             billing: { name, email },
-            metadata: { jacoh_order_id: orderId, jacoh_customer_id: String(customerId), jacoh_payment_mode: configuredKey().mode }
+            metadata: { jacoh_order_id: orderId, jacoh_customer_id: String(customerId), jacoh_payment_mode: configuredKey().mode, ...(paymentChannel ? { jacoh_payment_channel: paymentChannel } : {}) }
           }
         }
       }
