@@ -24,10 +24,19 @@
 
   function orderCard(order) {
     const cancelled = order.status === "cancelled";
+    const pendingPayment = order.paymentMethod === "paymongo" && order.paymentStatus === "pending";
+    const paymentLabel = order.paymentMethod === "cash_on_delivery"
+      ? "CASH ON DELIVERY"
+      : order.paymentStatus === "paid" ? "PAID ONLINE" : order.paymentStatus === "expired" ? "PAYMENT EXPIRED" : "PAYMENT PENDING";
     const current = steps.findIndex(([key]) => key === order.status);
-    const tracker = cancelled
-      ? `<div class="acct-cancelled">ORDER CANCELLED</div>`
-      : `<ol class="acct-track">${steps.map(([key, label], index) => `<li class="${index <= current ? "done" : ""}${index === current ? " now" : ""}"><i></i><span>${label}</span></li>`).join("")}</ol>`;
+    const tracker = pendingPayment
+      ? `<div class="acct-payment-pending">PAYMENT PENDING <small>Complete payment to send this order for fulfillment.</small></div>`
+      : cancelled
+        ? `<div class="acct-cancelled">ORDER CANCELLED</div>`
+        : `<ol class="acct-track">${steps.map(([key, label], index) => `<li class="${index <= current ? "done" : ""}${index === current ? " now" : ""}"><i></i><span>${label}</span></li>`).join("")}</ol>`;
+    const payNow = pendingPayment && order.paymentCheckoutUrl
+      ? `<div class="acct-payment-action"><a class="acct-primary" href="${esc(order.paymentCheckoutUrl)}" target="_blank" rel="noopener noreferrer">COMPLETE PAYMENT ↗</a><small>PayMongo checkout will open in a new tab.</small></div>`
+      : "";
     const delivered = order.status === "completed";
     const items = order.items.map((item) => {
       const reviewKey = `${order.id}:${item.productId}`;
@@ -51,7 +60,7 @@
     const cancelBox = order.canCancel
       ? `<div class="acct-actions"><button type="button" class="acct-cancel-btn${order.cancelPenalty ? " penalty" : ""}" data-cancel-order="${esc(order.id)}" data-penalty="${order.cancelPenalty ? "1" : "0"}">CANCEL ORDER</button>${order.cancelPenalty ? `<small>Your parcel is out for delivery. Cancelling now suspends your account for ${order.penaltyMonths || 3} months.</small>` : ""}</div>`
       : "";
-    return `<article class="acct-order"><header><div><span class="eyebrow">ORDER ${esc(order.id)}</span><small>PLACED ${when(order.createdAt)} · CASH ON DELIVERY</small></div><strong>${money(order.total)}</strong></header>${tracker}${courier}<div class="acct-items">${items}</div>${cancelBox}<footer><span>SUBTOTAL ${money(order.subtotal)}</span><span>DELIVERY ${money(order.deliveryFee)}</span><span>UPDATED ${when(order.updatedAt)}</span></footer></article>`;
+    return `<article class="acct-order"><header><div><span class="eyebrow">ORDER ${esc(order.id)}</span><small>PLACED ${when(order.createdAt)} · ${paymentLabel}</small></div><strong>${money(order.total)}</strong></header>${tracker}${payNow}${courier}<div class="acct-items">${items}</div>${cancelBox}<footer><span>SUBTOTAL ${money(order.subtotal)}</span><span>DELIVERY ${money(order.deliveryFee)}</span><span>UPDATED ${when(order.updatedAt)}</span></footer></article>`;
   }
 
   function ordersView() {
