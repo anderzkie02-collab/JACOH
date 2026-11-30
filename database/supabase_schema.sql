@@ -88,8 +88,13 @@ create table if not exists customer_carts (
 create table if not exists orders (
   id varchar(24) primary key,
   customer_id bigint not null references customers(id),
-  status text not null default 'to_pack' check (status in ('to_pack','processing','ready_to_ship','completed','cancelled')),
-  payment_method text not null default 'cash_on_delivery' check (payment_method in ('cash_on_delivery')),
+  status text not null default 'to_pack' check (status in ('awaiting_payment','to_pack','processing','ready_to_ship','out_for_delivery','completed','cancelled')),
+  payment_method text not null default 'cash_on_delivery' check (payment_method in ('cash_on_delivery','paymongo')),
+  payment_status text not null default 'due_on_delivery' check (payment_status in ('due_on_delivery','pending','paid','expired')),
+  payment_session_id text null,
+  payment_checkout_url text null,
+  payment_provider_reference text null,
+  paid_at timestamptz null,
   subtotal integer not null,
   delivery_fee integer not null,
   total integer not null,
@@ -97,10 +102,20 @@ create table if not exists orders (
   request_hash char(64) null,
   delivery_notes varchar(500) not null default '',
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  constraint orders_payment_consistency_check check (
+    (payment_method='cash_on_delivery' and payment_status='due_on_delivery')
+    or (payment_method='paymongo' and (
+      (payment_status='pending' and status='awaiting_payment')
+      or (payment_status='paid' and status<>'awaiting_payment' and paid_at is not null)
+      or (payment_status='expired' and status='cancelled')
+    ))
+  )
 );
 create index if not exists idx_orders_status_created on orders (status, created_at);
 create index if not exists idx_orders_customer on orders (customer_id);
+create index if not exists idx_orders_pending_payments on orders (created_at) where payment_method='paymongo' and payment_status='pending' and status='awaiting_payment';
+create unique index if not exists idx_orders_payment_session on orders (payment_session_id) where payment_session_id is not null;
 
 create table if not exists order_receipt_details (
   order_id varchar(24) primary key references orders(id) on delete cascade,
@@ -220,8 +235,8 @@ create table if not exists olap_fact_sales (
   date_key integer not null references olap_dim_date(date_key),
   product_key bigint not null references olap_dim_product(product_key),
   seller_key bigint not null references olap_dim_seller(seller_key),
-  order_status text not null check (order_status in ('to_pack','processing','ready_to_ship','completed','cancelled')),
-  payment_method text not null check (payment_method in ('cash_on_delivery')),
+  order_status text not null check (order_status in ('awaiting_payment','to_pack','processing','ready_to_ship','out_for_delivery','completed','cancelled')),
+  payment_method text not null check (payment_method in ('cash_on_delivery','paymongo')),
   ordered_at timestamptz not null,
   quantity smallint not null,
   unit_price integer not null,

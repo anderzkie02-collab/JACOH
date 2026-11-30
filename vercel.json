@@ -4,8 +4,26 @@
     {
       "src": "server.js",
       "use": "@vercel/node",
-      "config": { "includeFiles": ["public/**", "src/**", "db/**"], "maxDuration": 30 }
+      "config": {
+        "includeFiles": [
+          "public/**",
+          "src/**",
+          "db/**"
+        ],
+        "maxDuration": 30
+      }
     }
   ],
-  "routes": [{ "src": "/(.*)", "dest": "/server.js" }]
+  "routes": [
+    {
+      "src": "/(.*)",
+      "dest": "/server.js"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/payments",
+      "schedule": "0 18 * * *"
+    }
+  ]
 }

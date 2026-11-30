@@ -339,7 +339,7 @@
   }
 
   function icon(mark) { return `<span class="workspace-icon" aria-hidden="true">${mark}</span>`; }
-  function statusName(status) { return ({ to_pack: "To pack", processing: "Processing", ready_to_ship: "Ready to ship", out_for_delivery: "Out for delivery", completed: "Completed", cancelled: "Cancelled" })[status] || status; }
+  function statusName(status) { return ({ awaiting_payment: "Awaiting payment", to_pack: "To pack", processing: "Processing", ready_to_ship: "Ready to ship", out_for_delivery: "Out for delivery", completed: "Completed", cancelled: "Cancelled" })[status] || status; }
   function statCard(label, value, caption, mark) { return `<article class="metric-card">${icon(mark)}<span class="metric-label">${label}</span><strong>${value}</strong><small>${caption}</small></article>`; }
   function chartMarkup(values) {
     const days = [];
@@ -351,15 +351,22 @@
     return `<div class="sales-chart" role="img" aria-label="Daily revenue for the last seven days">${days.map((item) => `<div class="chart-column" title="${esc(item.key)} · ${money(item.amount)}"><span style="height:${Math.max(2, item.amount / max * 100)}%"></span><small>${item.label}</small></div>`).join("")}</div>`;
   }
   function orderRows(orders) {
-    if (!orders.length) return `<tr><td colspan="6" class="empty-table">No orders yet. New cash-on-delivery checkouts will appear here.</td></tr>`;
-    return orders.map((order) => `<tr data-order-row data-status="${esc(order.status)}" data-search-row="${esc(`${order.id} ${order.customer_name} ${order.items}`)}">
-      <td><strong class="table-id">${esc(order.id)}</strong><small>${date(order.created_at)}</small></td><td><span class="order-item">${esc(order.items)}</span><small>${Number(order.itemQuantity)} item(s)</small></td><td>${esc(order.customer_name)}${order.logisticsName ? `<small>Courier: ${esc(order.logisticsName)}</small>` : ""}</td><td><strong>${money(order.total)}</strong></td><td><span class="status-pill status-${esc(order.status)}">${esc(statusName(order.status))}</span></td>
-      <td>${order.status === "completed" || order.status === "cancelled" ? "—" : `<select aria-label="Update ${esc(order.id)} status" data-order-status="${esc(order.id)}"><option value="">UPDATE</option>${({
-        to_pack: [["processing","Processing"],["cancelled","Cancel"]],
-        processing: [["ready_to_ship","Ready to ship"],["cancelled","Cancel"]],
-        ready_to_ship: [["out_for_delivery","Out for delivery"],["completed","Completed"]],
-        out_for_delivery: [["completed","Delivered / Completed"],["cancelled:customer","Cancel: customer cancelled or refused (3-month suspension)"],["cancelled:store","Cancel: store or courier issue (no penalty)"]]
-      })[order.status]?.map(([value,label]) => `<option value="${value}">${label}</option>`).join("") || ""}</select>`}</td></tr>`).join("");
+    if (!orders.length) return `<tr><td colspan="6" class="empty-table">No orders yet. New customer checkouts will appear here.</td></tr>`;
+    return orders.map((order) => {
+      const paymentLabel = order.paymentMethod === "cash_on_delivery"
+        ? "COD · DUE ON DELIVERY"
+        : order.paymentStatus === "paid" ? "PAID ONLINE" : "PAYMENT PENDING";
+      const statusControl = order.status === "awaiting_payment" || order.status === "completed" || order.status === "cancelled"
+        ? "—"
+        : `<select aria-label="Update ${esc(order.id)} status" data-order-status="${esc(order.id)}"><option value="">UPDATE</option>${({
+            to_pack: [["processing","Processing"],["cancelled","Cancel"]],
+            processing: [["ready_to_ship","Ready to ship"],["cancelled","Cancel"]],
+            ready_to_ship: [["out_for_delivery","Out for delivery"],["completed","Completed"]],
+            out_for_delivery: [["completed","Delivered / Completed"],["cancelled:customer","Cancel: customer cancelled or refused (3-month suspension)"],["cancelled:store","Cancel: store or courier issue (no penalty)"]]
+          })[order.status]?.map(([value,label]) => `<option value="${value}">${label}</option>`).join("") || ""}</select>`;
+      return `<tr data-order-row data-status="${esc(order.status)}" data-search-row="${esc(`${order.id} ${order.customer_name} ${order.items}`)}">
+        <td><strong class="table-id">${esc(order.id)}</strong><small>${date(order.created_at)}</small></td><td><span class="order-item">${esc(order.items)}</span><small>${Number(order.itemQuantity)} item(s)</small></td><td>${esc(order.customer_name)}${order.logisticsName ? `<small>Courier: ${esc(order.logisticsName)}</small>` : ""}</td><td><strong>${money(order.total)}</strong><small>${paymentLabel}</small></td><td><span class="status-pill status-${esc(order.status)}">${esc(statusName(order.status))}</span></td><td>${statusControl}</td></tr>`;
+    }).join("");
   }
   function productRows(products) {
     if (!products.length) return `<tr><td colspan="5" class="empty-table">No active products are assigned to this workspace yet.</td></tr>`;

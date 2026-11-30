@@ -5,16 +5,17 @@ const {
   json, fail, issueCsrf, validateCsrf, readJson, readBuffer, text, email, password, safeUser,
   currentUser, startSession, endSession, activity, requireUser, randomToken, digest, clearCookie, SESSION_COOKIE, expiryDate
 } = require("./security");
+const paymongo = require("./paymongo");
 
 const freeDelivery = 3500;
 const deliveryFee = 120;
-const validStatuses = new Set(["to_pack", "processing", "ready_to_ship", "out_for_delivery", "completed", "cancelled"]);
+const validStatuses = new Set(["awaiting_payment", "to_pack", "processing", "ready_to_ship", "out_for_delivery", "completed", "cancelled"]);
 const transitions = {
   to_pack: ["processing", "cancelled"], processing: ["ready_to_ship", "cancelled"],
   ready_to_ship: ["out_for_delivery", "completed"], out_for_delivery: ["completed", "cancelled"],
   completed: [], cancelled: []
 };
-const statusLabels = { to_pack: "To pack", processing: "Processing", ready_to_ship: "Ready to ship", out_for_delivery: "Out for delivery", completed: "Completed", cancelled: "Cancelled" };
+const statusLabels = { awaiting_payment: "Awaiting payment", to_pack: "To pack", processing: "Processing", ready_to_ship: "Ready to ship", out_for_delivery: "Out for delivery", completed: "Completed", cancelled: "Cancelled" };
 // Third-party logistics partners a customer can choose from. Edit this list to add or remove couriers.
 const logisticsProviders = [
   { id: "jnt", name: "J&T Express" }, { id: "lbc", name: "LBC Express" }, { id: "flash", name: "Flash Express" },
@@ -199,11 +200,11 @@ async function scopedOrderRows(pool, user, limit = 100) {
   const scope = teamWide ? "" : " AND oi.seller_id=?";
   const amount = teamWide ? "o.total" : "SUM(oi.unit_price*oi.quantity)";
   const [rows] = await pool.execute(
-    `SELECT o.id,o.status,o.logistics_provider logisticsProvider,${amount} total,o.created_at,c.full_name customer_name,c.email,c.phone,c.address,c.city,c.postal_code,
+    `SELECT o.id,o.status,o.payment_method paymentMethod,o.payment_status paymentStatus,o.logistics_provider logisticsProvider,${amount} total,o.created_at,c.full_name customer_name,c.email,c.phone,c.address,c.city,c.postal_code,
        string_agg(DISTINCT oi.item_name, ', ' ORDER BY oi.item_name) items,
        SUM(oi.quantity) item_quantity
      FROM orders o JOIN customers c ON c.id=o.customer_id JOIN order_items oi ON oi.order_id=o.id
-     WHERE 1=1${scope} GROUP BY o.id,o.status,o.logistics_provider,o.subtotal,o.delivery_fee,o.total,o.created_at,c.full_name,c.email,c.phone,c.address,c.city,c.postal_code
+     WHERE 1=1${scope} GROUP BY o.id,o.status,o.payment_method,o.payment_status,o.logistics_provider,o.subtotal,o.delivery_fee,o.total,o.created_at,c.full_name,c.email,c.phone,c.address,c.city,c.postal_code
      ORDER BY o.created_at DESC LIMIT ${Math.min(200, Math.max(1, Number(limit) || 100))}`,
     params
   );
@@ -215,9 +216,9 @@ async function dashboard(pool, user) {
   const sellerParam = ownerAccess ? [] : [user.id];
   const salesScope = ownerAccess ? "" : " AND EXISTS (SELECT 1 FROM order_items x WHERE x.order_id=o.id AND x.seller_id=?)";
   const [metricRows] = ownerAccess
-    ? await pool.execute("SELECT COALESCE(SUM(o.total),0) gross_sales,COUNT(*) orders FROM orders o WHERE o.status<>'cancelled'")
-    : await pool.execute("SELECT COALESCE(SUM(i.unit_price*i.quantity),0) gross_sales,COUNT(DISTINCT o.id) orders FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND i.seller_id=?", sellerParam);
-  const [customerRows] = await pool.execute(`SELECT COUNT(DISTINCT o.customer_id) customers FROM orders o WHERE o.status<>'cancelled'${salesScope}`, sellerParam);
+    ? await pool.execute("SELECT COALESCE(SUM(o.total),0) gross_sales,COUNT(*) orders FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%'")
+    : await pool.execute("SELECT COALESCE(SUM(i.unit_price*i.quantity),0) gross_sales,COUNT(DISTINCT o.id) orders FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' AND i.seller_id=?", sellerParam);
+  const [customerRows] = await pool.execute(`SELECT COUNT(DISTINCT o.customer_id) customers FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%'${salesScope}`, sellerParam);
   const [inquiryRows] = await pool.execute(`SELECT COUNT(*) inquiries FROM inquiries WHERE status<>'resolved'${ownerAccess ? "" : " AND seller_id=?"}`, ownerAccess ? [] : [user.id]);
   const [products] = await pool.execute(
     `SELECT p.id,p.seller_id sellerId,p.sku,p.name,p.description,p.category,p.color,p.price,p.image,p.sizes,p.colors,p.stock,p.active
@@ -232,10 +233,10 @@ async function dashboard(pool, user) {
   const orders = await scopedOrderRows(pool, user, 100);
   const [customers] = await pool.execute(ownerAccess
     ? `SELECT c.id,c.full_name name,c.email,c.phone,COUNT(DISTINCT o.id) orderCount,COALESCE(SUM(o.total),0) lifetimeSpend,MAX(o.created_at) lastOrder
-       FROM customers c JOIN orders o ON o.customer_id=c.id WHERE o.status<>'cancelled' GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`
+       FROM customers c JOIN orders o ON o.customer_id=c.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`
     : `SELECT c.id,c.full_name name,c.email,c.phone,COUNT(DISTINCT o.id) orderCount,COALESCE(SUM(ci.unit_price*ci.quantity),0) lifetimeSpend,MAX(o.created_at) lastOrder
        FROM customers c JOIN orders o ON o.customer_id=c.id JOIN order_items ci ON ci.order_id=o.id AND ci.seller_id=?
-       WHERE o.status<>'cancelled' GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`, sellerParam);
+       WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`, sellerParam);
   const [movements] = await pool.execute(
     `SELECT m.id,m.product_id productId,p.name productName,p.sku,m.movement_type movementType,m.quantity_delta quantityDelta,m.reference_id referenceId,m.created_at createdAt
      FROM stock_movements m JOIN products p ON p.id=m.product_id ORDER BY m.created_at DESC LIMIT 100`
@@ -243,12 +244,12 @@ async function dashboard(pool, user) {
   const [inquiries] = await pool.execute(`SELECT id,customer_name name,customer_email email,subject,message,status,response,created_at createdAt FROM inquiries WHERE 1=1${ownerAccess ? "" : " AND seller_id=?"} ORDER BY created_at DESC LIMIT 100`, ownerAccess ? [] : [user.id]);
   const [topProducts] = await pool.execute(
     `SELECT i.product_id productId,i.item_name name,SUM(i.quantity) unitsOrdered FROM order_items i JOIN orders o ON o.id=i.order_id
-     WHERE o.status<>'cancelled'${ownerAccess ? "" : " AND i.seller_id=?"}
+     WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%'${ownerAccess ? "" : " AND i.seller_id=?"}
      GROUP BY i.product_id,i.item_name ORDER BY unitsOrdered DESC LIMIT 5`, ownerAccess ? [] : [user.id]
   );
   const [dailyRevenue] = await pool.execute(ownerAccess
-    ? `SELECT DATE(o.created_at) AS day,SUM(o.total) revenue FROM orders o WHERE o.status<>'cancelled' AND o.created_at>=(CURRENT_DATE-29) GROUP BY DATE(o.created_at) ORDER BY day`
-    : `SELECT DATE(o.created_at) AS day,SUM(i.unit_price*i.quantity) revenue FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.created_at>=(CURRENT_DATE-29) AND i.seller_id=? GROUP BY DATE(o.created_at) ORDER BY day`, sellerParam);
+    ? `SELECT DATE(o.created_at) AS day,SUM(o.total) revenue FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' AND o.created_at>=(CURRENT_DATE-29) GROUP BY DATE(o.created_at) ORDER BY day`
+    : `SELECT DATE(o.created_at) AS day,SUM(i.unit_price*i.quantity) revenue FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' AND o.created_at>=(CURRENT_DATE-29) AND i.seller_id=? GROUP BY DATE(o.created_at) ORDER BY day`, sellerParam);
   let staff = []; let sellers = []; let customerAccounts = []; let activityRows = [];
   if (user.account_type === "owner") {
     const [users] = await pool.execute("SELECT id,email,full_name name,account_type accountType,active,created_at createdAt FROM users WHERE account_type IN ('owner','seller') ORDER BY account_type,email");
@@ -256,8 +257,8 @@ async function dashboard(pool, user) {
     const [sellerRows] = await pool.execute(
       `SELECT u.id,u.email,u.full_name name,u.active,
          (SELECT COUNT(*) FROM products p WHERE p.seller_id=u.id AND p.active=1) products,
-         (SELECT COUNT(DISTINCT oi.order_id) FROM order_items oi JOIN orders so ON so.id=oi.order_id WHERE oi.seller_id=u.id AND so.status<>'cancelled') orders,
-         (SELECT COALESCE(SUM(oi.unit_price*oi.quantity),0) FROM order_items oi JOIN orders so ON so.id=oi.order_id WHERE oi.seller_id=u.id AND so.status<>'cancelled') sales
+         (SELECT COUNT(DISTINCT oi.order_id) FROM order_items oi JOIN orders so ON so.id=oi.order_id WHERE oi.seller_id=u.id AND so.status<>'cancelled' AND so.payment_status IN ('paid','due_on_delivery') AND so.id NOT LIKE 'JH-TEST-%') orders,
+         (SELECT COALESCE(SUM(oi.unit_price*oi.quantity),0) FROM order_items oi JOIN orders so ON so.id=oi.order_id WHERE oi.seller_id=u.id AND so.status<>'cancelled' AND so.payment_status IN ('paid','due_on_delivery') AND so.id NOT LIKE 'JH-TEST-%') sales
        FROM users u WHERE u.account_type='seller' GROUP BY u.id ORDER BY u.created_at`
     );
     sellers = sellerRows.map((row) => ({ ...row, id: Number(row.id), active: Boolean(row.active), products: Number(row.products), orders: Number(row.orders), sales: Number(row.sales) }));
@@ -288,9 +289,186 @@ async function dashboard(pool, user) {
   };
 }
 
+function paymentMatchesOrder(session, order) {
+  const attributes = session?.attributes || {};
+  const payments = Array.isArray(attributes.payments) ? attributes.payments : [];
+  const paidPayment = payments.find((item) => item?.attributes?.status === "paid");
+  const payment = paidPayment?.attributes;
+  const sessionId = String(session?.id || "");
+  const reference = String(attributes.reference_number || attributes.metadata?.jacoh_order_id || "");
+  const amount = Number(payment?.amount);
+  const currency = String(payment?.currency || "").toUpperCase();
+  if (!sessionId || reference !== order.id || amount !== Number(order.total) * 100 || currency !== "PHP") return null;
+  return { sessionId, paymentId: String(paidPayment.id || ""), amount, currency };
+}
+
+async function ensurePaymongoCheckout(pool, orderId, clientReference) {
+  const [rows] = await pool.execute(
+    "SELECT o.id,o.status,o.payment_status paymentStatus,o.payment_session_id sessionId,o.payment_checkout_url checkoutUrl,o.total,o.delivery_fee deliveryFee,c.id customerId,rd.customer_name customerName,rd.customer_email email FROM orders o JOIN customers c ON c.id=o.customer_id LEFT JOIN order_receipt_details rd ON rd.order_id=o.id WHERE o.id=? AND o.payment_method='paymongo' LIMIT 1",
+    [orderId]
+  );
+  const order = rows[0];
+  if (!order) throw Object.assign(new Error("The saved payment order could not be loaded."), { statusCode: 404 });
+  if (order.paymentStatus !== "pending" || order.status !== "awaiting_payment") return { checkoutUrl: "", paymentStatus: order.paymentStatus };
+  if (order.checkoutUrl) return { checkoutUrl: order.checkoutUrl, paymentStatus: order.paymentStatus };
+
+  const [items] = await pool.execute(
+    "SELECT item_name name,unit_price unitPrice,quantity,selected_size size,selected_color color FROM order_items WHERE order_id=? ORDER BY id",
+    [orderId]
+  );
+  if (!items.length) throw Object.assign(new Error("The saved payment order has no items."), { statusCode: 409 });
+  const checkout = await paymongo.createCheckoutSession({
+    orderId,
+    clientReference,
+    items: items.map((item) => ({
+      product: { name: item.name },
+      price: Number(item.unitPrice),
+      quantity: Number(item.quantity),
+      size: item.size,
+      color: item.color
+    })),
+    shipping: Number(order.deliveryFee),
+    total: Number(order.total),
+    name: order.customerName,
+    email: order.email,
+    customerId: order.customerId
+  });
+  await pool.execute(
+    "UPDATE orders SET payment_session_id=?,payment_checkout_url=?,updated_at=now() WHERE id=? AND payment_status='pending' AND payment_session_id IS NULL",
+    [checkout.id, checkout.checkoutUrl, orderId]
+  );
+  const [savedRows] = await pool.execute(
+    "SELECT payment_status paymentStatus,payment_checkout_url checkoutUrl FROM orders WHERE id=? LIMIT 1",
+    [orderId]
+  );
+  const saved = savedRows[0] || {};
+  return {
+    checkoutUrl: saved.paymentStatus === "pending" ? (saved.checkoutUrl || checkout.checkoutUrl) : "",
+    paymentStatus: saved.paymentStatus || order.paymentStatus
+  };
+}
+
+async function settlePaymongoOrder(pool, session) {
+  const attributes = session?.attributes || {};
+  const reference = String(attributes.reference_number || attributes.metadata?.jacoh_order_id || "");
+  if (!reference) return { settled: false, reason: "missing_reference" };
+
+  const [orderRows] = await pool.execute(
+    "SELECT id,status,payment_status paymentStatus,payment_session_id sessionId,total FROM orders WHERE id=? AND payment_method='paymongo' LIMIT 1",
+    [reference]
+  );
+  const order = orderRows[0];
+  if (!order) return { settled: false, reason: "unknown_order" };
+  const payment = paymentMatchesOrder(session, order);
+  if (!payment) return { settled: false, reason: "payment_details_mismatch" };
+  if (order.paymentStatus === "paid") return { settled: true, duplicate: true };
+  if (order.paymentStatus !== "pending" || order.status !== "awaiting_payment") return { settled: false, reason: "order_not_pending" };
+  if (order.sessionId && order.sessionId !== payment.sessionId) return { settled: false, reason: "session_mismatch" };
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [lockedRows] = await connection.execute(
+      "SELECT id,status,payment_status paymentStatus,payment_session_id sessionId,total FROM orders WHERE id=? AND payment_method='paymongo' FOR UPDATE",
+      [reference]
+    );
+    const locked = lockedRows[0];
+    if (!locked || locked.paymentStatus !== "pending" || locked.status !== "awaiting_payment" ||
+      (locked.sessionId && locked.sessionId !== payment.sessionId)) {
+      await connection.commit();
+      return { settled: locked?.paymentStatus === "paid", duplicate: locked?.paymentStatus === "paid" };
+    }
+    const verified = paymentMatchesOrder(session, locked);
+    if (!verified) {
+      await connection.commit();
+      return { settled: false, reason: "payment_details_mismatch" };
+    }
+    await connection.execute(
+      "UPDATE orders SET status='to_pack',payment_status='paid',payment_session_id=COALESCE(payment_session_id,?),payment_provider_reference=?,paid_at=now(),updated_at=now() WHERE id=? AND payment_status='pending' AND status='awaiting_payment'",
+      [verified.sessionId, verified.paymentId || null, reference]
+    );
+    await activity(connection, null, "payment.paymongo_paid", reference + " · ₱" + Number(locked.total));
+    await connection.commit();
+    return { settled: true };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally { connection.release(); }
+}
+
+async function releaseExpiredPaymongoOrder(pool, orderId) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [orders] = await connection.execute(
+      "SELECT id,status,payment_status paymentStatus FROM orders WHERE id=? AND payment_method='paymongo' FOR UPDATE",
+      [orderId]
+    );
+    const order = orders[0];
+    if (!order || order.paymentStatus !== "pending" || order.status !== "awaiting_payment") {
+      await connection.commit();
+      return false;
+    }
+    const [items] = await connection.execute("SELECT product_id productId,seller_id sellerId,quantity FROM order_items WHERE order_id=?", [orderId]);
+    for (const item of items) {
+      await connection.execute("UPDATE products SET stock=stock+? WHERE id=?", [Number(item.quantity), item.productId]);
+      await connection.execute(
+        "INSERT INTO stock_movements (product_id,seller_id,movement_type,quantity_delta,reference_id) VALUES (?,?,'cancel_return',?,?)",
+        [item.productId, item.sellerId, Number(item.quantity), orderId]
+      );
+    }
+    await connection.execute(
+      "UPDATE orders SET status='cancelled',payment_status='expired',payment_checkout_url=NULL,updated_at=now() WHERE id=? AND payment_status='pending' AND status='awaiting_payment'",
+      [orderId]
+    );
+    await activity(connection, null, "payment.paymongo_expired", orderId + " · inventory released");
+    await connection.commit();
+    return true;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally { connection.release(); }
+}
+
+async function expirePendingPaymongoOrders(pool) {
+  const [orders] = await pool.execute(
+    "SELECT id,payment_session_id sessionId FROM orders WHERE payment_method='paymongo' AND payment_status='pending' AND status='awaiting_payment' AND created_at < now() - interval '48 hours' ORDER BY created_at ASC LIMIT 10"
+  );
+  let expired = 0;
+  for (let start = 0; start < orders.length; start += 5) {
+    const batch = orders.slice(start, start + 5);
+    const outcomes = await Promise.all(batch.map(async (order) => {
+      let canRelease = !order.sessionId;
+      if (order.sessionId) {
+        try {
+          const result = await paymongo.expireCheckoutSession(order.sessionId);
+          canRelease = result.ok;
+        } catch {
+          canRelease = false;
+        }
+        if (!canRelease) {
+          try {
+            const session = await paymongo.retrieveCheckoutSession(order.sessionId);
+            if (session?.attributes?.status === "paid" || session?.attributes?.payments?.some((item) => item?.attributes?.status === "paid")) {
+              await settlePaymongoOrder(pool, session);
+            } else if (session?.attributes?.status === "expired") {
+              canRelease = true;
+            }
+          } catch {
+            canRelease = false;
+          }
+        }
+      }
+      return canRelease ? await releaseExpiredPaymongoOrder(pool, order.id) : false;
+    }));
+    expired += outcomes.filter(Boolean).length;
+  }
+  return { scanned: orders.length, expired };
+}
+
 async function loadOrderReceipt(database, orderId) {
   const [orderRows] = await database.execute(
-    `SELECT o.id,o.status,o.payment_method paymentMethod,o.logistics_provider logisticsProvider,o.subtotal,o.delivery_fee deliveryFee,o.total,
+    `SELECT o.id,o.status,o.payment_method paymentMethod,o.payment_status paymentStatus,o.paid_at paidAt,o.logistics_provider logisticsProvider,o.subtotal,o.delivery_fee deliveryFee,o.total,
        o.delivery_notes deliveryNotes,o.created_at createdAt,COALESCE(rd.customer_name,c.full_name) customerName,
        COALESCE(rd.customer_email,c.email) email,COALESCE(rd.customer_phone,c.phone) phone,
        COALESCE(rd.delivery_address,c.address) address,COALESCE(rd.delivery_city,c.city) city,
@@ -308,6 +486,9 @@ async function loadOrderReceipt(database, orderId) {
     orderId: order.id,
     status: order.status,
     paymentMethod: order.paymentMethod,
+    paymentTestMode: order.paymentMethod === "paymongo" && order.id.startsWith("JH-TEST-"),
+    paymentStatus: order.paymentStatus,
+    paidAt: order.paidAt || null,
     logisticsProvider: order.logisticsProvider || "",
     logisticsName: logisticsName(order.logisticsProvider),
     createdAt: order.createdAt,
@@ -351,6 +532,7 @@ async function refreshOlapData(pool, actorId) {
        JOIN olap_dim_date d ON d.calendar_date=DATE(o.created_at)
        JOIN olap_dim_product p ON p.source_product_id=oi.product_id
        JOIN olap_dim_seller s ON s.source_seller_id=oi.seller_id
+       WHERE o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%'
        ON CONFLICT (order_item_id) DO UPDATE SET order_id=EXCLUDED.order_id,date_key=EXCLUDED.date_key,product_key=EXCLUDED.product_key,seller_key=EXCLUDED.seller_key,
          order_status=EXCLUDED.order_status,payment_method=EXCLUDED.payment_method,ordered_at=EXCLUDED.ordered_at,
          quantity=EXCLUDED.quantity,unit_price=EXCLUDED.unit_price,line_value=EXCLUDED.line_value,source_updated_at=EXCLUDED.source_updated_at`
@@ -422,13 +604,36 @@ async function olapSummary(pool, url) {
     totals: { activeOrders: Number(total.activeOrders || 0), cancelledOrders: Number(total.cancelledOrders || 0), units: Number(total.units || 0), grossItemValue: Number(total.grossItemValue || 0) },
     rows: rows.map((row) => ({ ...row, activeOrders: Number(row.activeOrders), cancelledOrders: Number(row.cancelledOrders), units: Number(row.units), grossItemValue: Number(row.grossItemValue) })),
     lastRefresh: refreshRows[0] ? { refreshedAt: refreshRows[0].refreshedAt, factRowCount: Number(refreshRows[0].factRowCount) } : null,
-    measureNote: "Gross merchandise value excludes cancelled orders and delivery fees. COD is due on delivery, not an online payment collected."
+    measureNote: "Gross merchandise value excludes cancelled orders and delivery fees. Cash-on-delivery is due on delivery; PayMongo sales count after payment is confirmed."
   };
 }
 
 async function dispatchApi(request, response, url, pool) {
   const route = url.pathname;
   const method = request.method;
+  if (method === "GET" && route === "/api/payments/options") {
+    const configuration = paymongo.paymentConfiguration();
+    return json(response, 200, { enabled: configuration.enabled, mode: configuration.mode, testMode: configuration.testMode, methods: configuration.methods, labels: configuration.labels });
+  }
+  if (method === "POST" && route === "/api/webhooks/paymongo") {
+    const rawBody = await readBuffer(request, 1024 * 1024);
+    const event = paymongo.parsePaymongoWebhook(rawBody, request.headers["paymongo-signature"]);
+    if (!event) return fail(response, 400, "Invalid payment notification.", "invalid_webhook");
+    if (event.eventType !== "checkout_session.payment.paid") return json(response, 200, { received: true });
+    const result = await settlePaymongoOrder(pool, event.session);
+    return json(response, 200, { received: true, matched: Boolean(result.settled) });
+  }
+  if (method === "GET" && route === "/api/cron/payments") {
+    const secret = String(process.env.CRON_SECRET || "");
+    const authorization = String(request.headers.authorization || "");
+    const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    const expectedBytes = Buffer.from(secret);
+    const suppliedBytes = Buffer.from(supplied);
+    if (!secret || expectedBytes.length !== suppliedBytes.length || !crypto.timingSafeEqual(expectedBytes, suppliedBytes)) {
+      return fail(response, 401, "Unauthorized.", "unauthorized");
+    }
+    return json(response, 200, await expirePendingPaymongoOrders(pool));
+  }
   if (method === "GET" && route === "/api/auth/csrf") return json(response, 200, { csrfToken: issueCsrf(request, response) });
   if (method === "GET" && route === "/api/auth/me") {
     const user = await currentUser(request, pool);
@@ -621,15 +826,21 @@ async function dispatchApi(request, response, url, pool) {
     return json(response, 201, { ok: true, id: Number(insert.insertId), assignedStaffName: assignee?.name || "JACOH Support", message: "Your note is with the JACOH team." });
   }
   if (method === "POST" && route === "/api/orders") {
-    // Checkout requires a signed-in customer account. Guests may fill a bag but cannot place an order.
     const signedIn = await currentUser(request, pool);
     if (!signedIn || signedIn.account_type !== "customer") return fail(response, 401, "Please sign in to your customer account to place an order.", "login_required");
-    const body = await readJson(request); const name = text(body.name, 120, "Name"); const address = signedIn.email; // orders always belong to the signed-in account
-    const phone = text(body.phone, 40, "Phone number"); const street = text(body.address, 255, "Street address");
-    const city = text(body.city, 120, "City"); const postal = text(body.postalCode, 24, "Postal code"); const notes = text(body.notes || "", 500, "Delivery notes", false);
+    const body = await readJson(request);
+    const name = text(body.name, 120, "Name");
+    const address = signedIn.email;
+    const phone = text(body.phone, 40, "Phone number");
+    const street = text(body.address, 255, "Street address");
+    const city = text(body.city, 120, "City");
+    const postal = text(body.postalCode, 24, "Postal code");
+    const notes = text(body.notes || "", 500, "Delivery notes", false);
     const clientReference = text(body.idempotencyKey, 64, "Checkout reference");
     if (!/^[A-Za-z0-9-]{16,64}$/.test(clientReference)) return fail(response, 400, "Refresh checkout and try again.", "invalid_checkout_reference");
-    if (body.paymentMethod !== "cash_on_delivery") return fail(response, 400, "Cash on delivery is the only payment method configured.", "payment_unavailable");
+    const paymentMethod = String(body.paymentMethod || "cash_on_delivery");
+    if (!["cash_on_delivery", "paymongo"].includes(paymentMethod)) return fail(response, 400, "Choose an available payment method.", "payment_unavailable");
+    if (paymentMethod === "paymongo" && !paymongo.paymentConfiguration().enabled) return fail(response, 503, "Online checkout is not configured yet. Choose cash on delivery or try again later.", "payment_unavailable");
     const logisticsProvider = body.logisticsProvider === undefined || body.logisticsProvider === null || body.logisticsProvider === "" ? null : String(body.logisticsProvider);
     if (logisticsProvider !== null && !logisticsProviders.some((item) => item.id === logisticsProvider)) return fail(response, 400, "Choose one of the available logistics providers.", "invalid_logistics");
     if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 30 || body.items.some((item) => !item || typeof item !== "object" || Array.isArray(item))) return fail(response, 400, "Your bag is empty or invalid.", "invalid_cart");
@@ -639,18 +850,27 @@ async function dispatchApi(request, response, url, pool) {
     for (const line of lines) totalsByProduct.set(line.id, (totalsByProduct.get(line.id) || 0) + line.quantity);
     const requestHash = digest(JSON.stringify({ name, address, phone, street, city, postal, notes, lines }));
     if (await activeCustomerSuspension(pool, address)) return fail(response, 403, "This customer account is currently disabled and cannot place an order.", "account_suspended");
-    const [priorOrders] = await pool.execute("SELECT id,subtotal,delivery_fee,total,request_hash FROM orders WHERE client_reference=? LIMIT 1", [clientReference]);
+
+    const [priorOrders] = await pool.execute(
+      "SELECT o.id,o.subtotal,o.delivery_fee,o.total,o.request_hash requestHash,o.payment_method paymentMethod,o.payment_status paymentStatus FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.client_reference=? AND c.user_id=? LIMIT 1",
+      [clientReference, signedIn.id]
+    );
     if (priorOrders.length) {
       const prior = priorOrders[0];
-      if (prior.request_hash !== requestHash) return fail(response, 409, "This checkout was already submitted. Refresh your bag to continue.", "checkout_already_submitted");
+      if (prior.requestHash !== requestHash || prior.paymentMethod !== paymentMethod) return fail(response, 409, "This checkout was already submitted. Refresh your bag to continue.", "checkout_already_submitted");
+      const checkout = paymentMethod === "paymongo" && prior.paymentStatus === "pending"
+        ? await ensurePaymongoCheckout(pool, prior.id, clientReference)
+        : { checkoutUrl: "", paymentStatus: prior.paymentStatus };
       const receipt = await loadOrderReceipt(pool, prior.id);
-      return json(response, 200, { ok: true, orderId: prior.id, subtotal: Number(prior.subtotal), deliveryFee: Number(prior.delivery_fee), total: Number(prior.total), paymentMethod: "cash_on_delivery", receipt });
+      return json(response, 200, { ok: true, orderId: prior.id, subtotal: Number(prior.subtotal), deliveryFee: Number(prior.delivery_fee), total: Number(prior.total), paymentMethod, paymentStatus: checkout.paymentStatus, checkoutUrl: checkout.checkoutUrl, receipt });
     }
-    const accountId = signedIn.id;
+
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      const checked = []; const lockedProducts = new Map(); let subtotal = 0;
+      const checked = [];
+      const lockedProducts = new Map();
+      let subtotal = 0;
       for (const line of lines) {
         let product = lockedProducts.get(line.id);
         if (!product) {
@@ -659,22 +879,29 @@ async function dispatchApi(request, response, url, pool) {
           if (product) lockedProducts.set(line.id, product);
         }
         if (!product) throw Object.assign(new Error("One of the items is no longer available."), { statusCode: 409 });
-        if (!parsed(product.sizes).includes(line.size) || !parsed(product.colors).some((item) => item.name === line.color)) throw Object.assign(new Error(`${product.name} has an invalid size or color.`), { statusCode: 400 });
-        if (Number(product.stock) < totalsByProduct.get(line.id)) throw Object.assign(new Error(`${product.name} has insufficient stock.`), { statusCode: 409 });
-        subtotal += Number(product.price) * line.quantity; checked.push({ ...line, product, price: Number(product.price) });
+        if (!parsed(product.sizes).includes(line.size) || !parsed(product.colors).some((item) => item.name === line.color)) throw Object.assign(new Error(product.name + " has an invalid size or color."), { statusCode: 400 });
+        if (Number(product.stock) < totalsByProduct.get(line.id)) throw Object.assign(new Error(product.name + " has insufficient stock."), { statusCode: 409 });
+        subtotal += Number(product.price) * line.quantity;
+        checked.push({ ...line, product, price: Number(product.price) });
       }
       if (new Set(checked.map((line) => Number(line.product.seller_id))).size > 1) {
         throw Object.assign(new Error("Please place separate orders for products assigned to different Sellers."), { statusCode: 400 });
       }
-      const shipping = subtotal >= freeDelivery ? 0 : deliveryFee; const total = subtotal + shipping;
+      const shipping = subtotal >= freeDelivery ? 0 : deliveryFee;
+      const total = subtotal + shipping;
       await connection.execute(
-        `INSERT INTO customers (user_id,email,full_name,phone,address,city,postal_code) VALUES (?,?,?,?,?,?,?)
-         ON CONFLICT (email) DO UPDATE SET user_id=COALESCE(EXCLUDED.user_id,customers.user_id),full_name=EXCLUDED.full_name,phone=EXCLUDED.phone,address=EXCLUDED.address,city=EXCLUDED.city,postal_code=EXCLUDED.postal_code`,
-        [accountId, address, name, phone, street, city, postal]
+        "INSERT INTO customers (user_id,email,full_name,phone,address,city,postal_code) VALUES (?,?,?,?,?,?,?) ON CONFLICT (email) DO UPDATE SET user_id=COALESCE(EXCLUDED.user_id,customers.user_id),full_name=EXCLUDED.full_name,phone=EXCLUDED.phone,address=EXCLUDED.address,city=EXCLUDED.city,postal_code=EXCLUDED.postal_code",
+        [signedIn.id, address, name, phone, street, city, postal]
       );
       const [customer] = await connection.execute("SELECT id FROM customers WHERE email=? LIMIT 1", [address]);
-      const orderId = `JH-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
-      await connection.execute("INSERT INTO orders (id,customer_id,status,payment_method,subtotal,delivery_fee,total,client_reference,request_hash,delivery_notes,logistics_provider) VALUES (?,?,'to_pack','cash_on_delivery',?,?,?,?,?,?,?)", [orderId, customer[0].id, subtotal, shipping, total, clientReference, requestHash, notes, logisticsProvider]);
+      if (!customer[0]) throw Object.assign(new Error("Your customer account could not be linked to the order."), { statusCode: 409 });
+      const testPayment = paymentMethod === "paymongo" && paymongo.paymentConfiguration().testMode;
+      const orderId = (testPayment ? "JH-TEST-" : "JH-") + crypto.randomBytes(5).toString("hex").toUpperCase();
+      const onlinePayment = paymentMethod === "paymongo";
+      await connection.execute(
+        "INSERT INTO orders (id,customer_id,status,payment_method,payment_status,subtotal,delivery_fee,total,client_reference,request_hash,delivery_notes,logistics_provider) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        [orderId, customer[0].id, onlinePayment ? "awaiting_payment" : "to_pack", paymentMethod, onlinePayment ? "pending" : "due_on_delivery", subtotal, shipping, total, clientReference, requestHash, notes, logisticsProvider]
+      );
       await connection.execute("INSERT INTO order_receipt_details (order_id,customer_name,customer_email,customer_phone,delivery_address,delivery_city,delivery_postal_code) VALUES (?,?,?,?,?,?,?)", [orderId, name, address, phone, street, city, postal]);
       for (const line of checked) {
         await connection.execute("INSERT INTO order_items (order_id,product_id,seller_id,sku,item_name,unit_price,quantity,selected_size,selected_color) VALUES (?,?,?,?,?,?,?,?,?)", [orderId, line.id, line.product.seller_id, line.product.sku, line.product.name, line.price, line.quantity, line.size, line.color]);
@@ -682,19 +909,28 @@ async function dispatchApi(request, response, url, pool) {
         await connection.execute("INSERT INTO stock_movements (product_id,seller_id,movement_type,quantity_delta,reference_id) VALUES (?,?,'sale',?,?)", [line.id, line.product.seller_id, -line.quantity, orderId]);
       }
       await connection.commit();
-      const receipt = await loadOrderReceipt(connection, orderId);
-      return json(response, 201, { ok: true, orderId, subtotal, deliveryFee: shipping, total, paymentMethod: "cash_on_delivery", receipt });
+      const checkout = onlinePayment
+        ? await ensurePaymongoCheckout(pool, orderId, clientReference)
+        : { checkoutUrl: "", paymentStatus: "due_on_delivery" };
+      const receipt = await loadOrderReceipt(pool, orderId);
+      return json(response, 201, { ok: true, orderId, subtotal, deliveryFee: shipping, total, paymentMethod, paymentStatus: checkout.paymentStatus, checkoutUrl: checkout.checkoutUrl, receipt });
     } catch (error) {
       await connection.rollback();
-      if (error.statusCode) return fail(response, error.statusCode, error.message, "order_rejected");
-      if (error.code === "ER_DUP_ENTRY") {
-        const [priorOrders] = await connection.execute("SELECT id,subtotal,delivery_fee,total,request_hash FROM orders WHERE client_reference=? LIMIT 1", [clientReference]);
-        if (priorOrders.length && priorOrders[0].request_hash === requestHash) {
-          const prior = priorOrders[0];
-          const receipt = await loadOrderReceipt(connection, prior.id);
-          return json(response, 200, { ok: true, orderId: prior.id, subtotal: Number(prior.subtotal), deliveryFee: Number(prior.delivery_fee), total: Number(prior.total), paymentMethod: "cash_on_delivery", receipt });
+      if (error.code === "ER_DUP_ENTRY" || error.code === "23505") {
+        const [existing] = await pool.execute(
+          "SELECT o.id,o.subtotal,o.delivery_fee,o.total,o.request_hash requestHash,o.payment_method paymentMethod,o.payment_status paymentStatus FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.client_reference=? AND c.user_id=? LIMIT 1",
+          [clientReference, signedIn.id]
+        );
+        if (existing.length && existing[0].requestHash === requestHash && existing[0].paymentMethod === paymentMethod) {
+          const prior = existing[0];
+          const checkout = paymentMethod === "paymongo" && prior.paymentStatus === "pending"
+            ? await ensurePaymongoCheckout(pool, prior.id, clientReference)
+            : { checkoutUrl: "", paymentStatus: prior.paymentStatus };
+          const receipt = await loadOrderReceipt(pool, prior.id);
+          return json(response, 200, { ok: true, orderId: prior.id, subtotal: Number(prior.subtotal), deliveryFee: Number(prior.delivery_fee), total: Number(prior.total), paymentMethod, paymentStatus: checkout.paymentStatus, checkoutUrl: checkout.checkoutUrl, receipt });
         }
       }
+      if (error.statusCode) return fail(response, error.statusCode, error.message, "order_rejected");
       throw error;
     } finally { connection.release(); }
   }
@@ -747,15 +983,30 @@ async function dispatchApi(request, response, url, pool) {
       return json(response, 200, { ok: true });
     }
     if (method === "GET" && route === "/api/customer/orders") {
-      const [orders] = await pool.execute("SELECT o.id,o.status,o.payment_method paymentMethod,o.logistics_provider logisticsProvider,o.subtotal,o.delivery_fee deliveryFee,o.total,o.created_at createdAt,o.updated_at updatedAt FROM orders o JOIN customers c ON c.id=o.customer_id WHERE c.user_id=? ORDER BY o.created_at DESC LIMIT 50", [customer.id]);
+      const [orders] = await pool.execute("SELECT o.id,o.status,o.payment_method paymentMethod,o.payment_status paymentStatus,CASE WHEN o.payment_status='pending' THEN o.payment_checkout_url ELSE NULL END paymentCheckoutUrl,o.logistics_provider logisticsProvider,o.subtotal,o.delivery_fee deliveryFee,o.total,o.created_at createdAt,o.updated_at updatedAt FROM orders o JOIN customers c ON c.id=o.customer_id WHERE c.user_id=? ORDER BY o.created_at DESC LIMIT 50", [customer.id]);
       const [items] = await pool.execute("SELECT oi.order_id orderId,oi.product_id productId,oi.item_name itemName,oi.unit_price unitPrice,oi.quantity,oi.selected_size selectedSize,oi.selected_color selectedColor,p.image,r.rating reviewRating,r.comment reviewComment FROM order_items oi JOIN orders o ON o.id=oi.order_id JOIN customers c ON c.id=o.customer_id LEFT JOIN products p ON p.id=oi.product_id LEFT JOIN product_reviews r ON r.product_id=oi.product_id AND r.user_id=c.user_id WHERE c.user_id=? ORDER BY oi.id", [customer.id]);
       return json(response, 200, { logisticsOptions: logisticsProviders, orders: orders.map((order) => ({ ...order,
+        paymentTestMode: order.paymentMethod === "paymongo" && order.id.startsWith("JH-TEST-"),
         logisticsName: logisticsName(order.logisticsProvider),
         canChangeCourier: order.status === "to_pack",
         canCancel: CUSTOMER_CANCELLABLE.includes(order.status),
         cancelPenalty: order.status === "out_for_delivery" && order.paymentMethod === "cash_on_delivery",
         penaltyMonths: AUTO_SUSPENSION_MONTHS,
         subtotal: Number(order.subtotal), deliveryFee: Number(order.deliveryFee), total: Number(order.total), items: items.filter((item) => item.orderId === order.id).map((item) => ({ ...item, unitPrice: Number(item.unitPrice), quantity: Number(item.quantity), reviewRating: item.reviewRating === null ? null : Number(item.reviewRating) })) })) });
+    }
+    const paymentStatusRoute = route.match(/^\/api\/customer\/orders\/([A-Z0-9-]+)\/payment$/i);
+    if (method === "GET" && paymentStatusRoute) {
+      const [ownedOrders] = await pool.execute(
+        "SELECT o.payment_status paymentStatus,o.payment_checkout_url checkoutUrl FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=? AND c.user_id=? LIMIT 1",
+        [paymentStatusRoute[1], customer.id]
+      );
+      if (!ownedOrders.length) return fail(response, 404, "Order not found.", "not_found");
+      const receipt = await loadOrderReceipt(pool, paymentStatusRoute[1]);
+      return json(response, 200, {
+        paymentStatus: ownedOrders[0].paymentStatus,
+        checkoutUrl: ownedOrders[0].paymentStatus === "pending" ? ownedOrders[0].checkoutUrl : "",
+        receipt
+      });
     }
     const courierRoute = route.match(/^\/api\/customer\/orders\/([A-Z0-9-]+)\/logistics$/i);
     if (method === "PATCH" && courierRoute) {
