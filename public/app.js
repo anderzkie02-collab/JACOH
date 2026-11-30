@@ -652,13 +652,29 @@ function receiptDate(value) {
   return Number.isNaN(parsedDate.getTime()) ? "—" : new Intl.DateTimeFormat("en-PH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Manila" }).format(parsedDate);
 }
 
-function showOrderSuccess(receipt) {
+function showOrderSuccess(receipt, returnState = "") {
   const success = document.getElementById("order-success");
   const address = [receipt.delivery.address, receipt.delivery.city, receipt.delivery.postalCode].filter(Boolean).join(", ");
-  const orderStatus = ({ to_pack: "RECEIVED", processing: "PROCESSING", ready_to_ship: "READY TO SHIP", out_for_delivery: "OUT FOR DELIVERY", completed: "COMPLETED", cancelled: "CANCELLED" })[receipt.status] || "RECEIVED";
+  const isPaymongo = receipt.paymentMethod === "paymongo";
+  const paid = isPaymongo && receipt.paymentStatus === "paid";
+  const pending = isPaymongo && receipt.paymentStatus === "pending";
+  const expired = isPaymongo && receipt.paymentStatus === "expired";
+  const orderStatus = ({ awaiting_payment: "AWAITING PAYMENT", to_pack: "RECEIVED", processing: "PROCESSING", ready_to_ship: "READY TO SHIP", out_for_delivery: "OUT FOR DELIVERY", completed: "COMPLETED", cancelled: "CANCELLED" })[receipt.status] || "RECEIVED";
+  const confirmationLabel = pending ? "PAYMENT PENDING" : paid ? "PAYMENT CONFIRMED" : expired ? "PAYMENT EXPIRED" : "ORDER CONFIRMED";
+  const headline = pending ? "WE'RE<br /><em>CHECKING.</em>" : expired ? "CHECKOUT<br /><em>EXPIRED.</em>" : "YOU'RE<br /><em>LOCKED IN.</em>";
+  const confirmationCopy = pending
+    ? (returnState === "cancelled" ? "Checkout was not completed. You can continue payment from your account." : "PayMongo is confirming your payment. Your order will move to fulfillment after confirmation.")
+    : expired ? "This checkout session expired. Return to the store to place a new order."
+      : "Your order is saved and queued for fulfillment.";
+  const paymentLabel = isPaymongo ? (paid ? "PAID ONLINE" : expired ? "PAYMENT EXPIRED" : "ONLINE PAYMENT") : "CASH ON DELIVERY";
+  const paymentCopy = isPaymongo ? (paid ? "Confirmed by PayMongo" : expired ? "Checkout session expired" : "Not confirmed yet") : "Due to the courier upon delivery";
+  const totalLabel = isPaymongo ? "TOTAL" : "TOTAL DUE ON DELIVERY";
+  const legalCopy = isPaymongo
+    ? (paid ? "PayMongo confirmed this payment. Keep this receipt for your records." : "This order is reserved while payment is pending. Visit My Account to continue checkout.")
+    : "ORDER RECEIPT / CONFIRMATION ONLY — THIS IS NOT PROOF OF PAYMENT. Payment is due to the courier when your order is delivered.";
   const items = receipt.items.map((item) => `<tr><td data-label="PIECE"><strong>${escapeHTML(item.name)}</strong><small>${escapeHTML(item.sku)} · ${escapeHTML(item.color)} / ${escapeHTML(item.size)}</small></td><td data-label="QTY">${Number(item.quantity)}</td><td data-label="UNIT PRICE">${formatMoney(item.unitPrice)}</td><td data-label="AMOUNT"><strong>${formatMoney(item.lineTotal)}</strong></td></tr>`).join("");
   success.classList.add("order-success--receipt");
-  success.innerHTML = `<article class="order-receipt-card"><header class="receipt-header"><a class="wordmark" href="#collection" aria-label="JACOH Apparel"><span class="wordmark-icon" aria-hidden="true">J<span>A</span></span><span class="wordmark-copy"><strong>JACOH</strong><small>APPAREL</small></span></a><div class="receipt-number"><span>ORDER RECEIPT</span><strong>${escapeHTML(receipt.orderId)}</strong></div></header><div class="receipt-confirmation"><span class="success-icon" aria-hidden="true">✓</span><div><div class="eyebrow">ORDER CONFIRMED</div><h2 id="success-title">YOU'RE<br /><em>LOCKED IN.</em></h2><p>Your order is saved and queued for fulfillment.</p></div><span class="receipt-status">${escapeHTML(orderStatus)}</span></div><div class="receipt-facts"><section><span>ORDER DATE</span><strong>${escapeHTML(receiptDate(receipt.createdAt))}</strong></section><section><span>PAYMENT</span><strong>CASH ON DELIVERY</strong><small>Due to the courier upon delivery</small></section>${receipt.logisticsName ? `<section><span>LOGISTICS PARTNER</span><strong>${escapeHTML(receipt.logisticsName)}</strong><small>Third-party courier</small></section>` : ""}<section><span>SHIP TO</span><strong>${escapeHTML(receipt.customer.name)}</strong><small>${escapeHTML(address)}<br />${escapeHTML(receipt.customer.phone)} · ${escapeHTML(receipt.customer.email)}</small>${receipt.delivery.notes ? `<small>Note: ${escapeHTML(receipt.delivery.notes)}</small>` : ""}</section></div><div class="receipt-items"><table><thead><tr><th>PIECE</th><th>QTY</th><th>UNIT PRICE</th><th>AMOUNT</th></tr></thead><tbody>${items}</tbody></table></div><div class="receipt-totals"><div><span>SUBTOTAL</span><strong>${formatMoney(receipt.subtotal)}</strong></div><div><span>DELIVERY</span><strong>${Number(receipt.deliveryFee) === 0 ? "FREE" : formatMoney(receipt.deliveryFee)}</strong></div><div class="receipt-total-due"><span>TOTAL DUE ON DELIVERY</span><strong>${formatMoney(receipt.total)}</strong></div></div><p class="receipt-legal">ORDER RECEIPT / CONFIRMATION ONLY — THIS IS NOT PROOF OF PAYMENT. Payment is due to the courier when your order is delivered.</p><footer class="receipt-actions"><button class="receipt-print" id="receipt-print" type="button">PRINT / SAVE AS PDF <span>↗</span></button><a class="solid-button" href="#collection" id="success-shop">BACK TO THE DROP <span>↗</span></a></footer></article>`;
+  success.innerHTML = `<article class="order-receipt-card"><header class="receipt-header"><a class="wordmark" href="#collection" aria-label="JACOH Apparel"><span class="wordmark-icon" aria-hidden="true">J<span>A</span></span><span class="wordmark-copy"><strong>JACOH</strong><small>APPAREL</small></span></a><div class="receipt-number"><span>ORDER RECEIPT</span><strong>${escapeHTML(receipt.orderId)}</strong></div></header><div class="receipt-confirmation"><span class="success-icon" aria-hidden="true">${paid || !isPaymongo ? "✓" : expired ? "×" : "…"}</span><div><div class="eyebrow">${confirmationLabel}</div><h2 id="success-title">${headline}</h2><p>${confirmationCopy}</p></div><span class="receipt-status">${escapeHTML(orderStatus)}</span></div><div class="receipt-facts"><section><span>ORDER DATE</span><strong>${escapeHTML(receiptDate(receipt.createdAt))}</strong></section><section><span>PAYMENT</span><strong>${paymentLabel}</strong><small>${paymentCopy}</small></section>${receipt.logisticsName ? `<section><span>LOGISTICS PARTNER</span><strong>${escapeHTML(receipt.logisticsName)}</strong><small>Third-party courier</small></section>` : ""}<section><span>SHIP TO</span><strong>${escapeHTML(receipt.customer.name)}</strong><small>${escapeHTML(address)}<br />${escapeHTML(receipt.customer.phone)} · ${escapeHTML(receipt.customer.email)}</small>${receipt.delivery.notes ? `<small>Note: ${escapeHTML(receipt.delivery.notes)}</small>` : ""}</section></div><div class="receipt-items"><table><thead><tr><th>PIECE</th><th>QTY</th><th>UNIT PRICE</th><th>AMOUNT</th></tr></thead><tbody>${items}</tbody></table></div><div class="receipt-totals"><div><span>SUBTOTAL</span><strong>${formatMoney(receipt.subtotal)}</strong></div><div><span>DELIVERY</span><strong>${Number(receipt.deliveryFee) === 0 ? "FREE" : formatMoney(receipt.deliveryFee)}</strong></div><div class="receipt-total-due"><span>${totalLabel}</span><strong>${formatMoney(receipt.total)}</strong></div></div><p class="receipt-legal">${legalCopy}</p><footer class="receipt-actions">${pending ? `<a class="solid-button" href="/account">MY ACCOUNT <span>↗</span></a>` : ""}<button class="receipt-print" id="receipt-print" type="button">PRINT / SAVE AS PDF <span>↗</span></button><a class="solid-button" href="#collection" id="success-shop">BACK TO THE DROP <span>↗</span></a></footer></article>`;
   document.getElementById("checkout-screen").hidden = true;
   document.body.classList.remove("checkout-open");
   success.hidden = false;
@@ -787,6 +803,51 @@ document.getElementById("search-input").addEventListener("input", (event) => {
   renderProducts();
 });
 
+function clearCartAfterOrder() {
+  try { sessionStorage.removeItem("jacoh-checkout-reference"); } catch { /* Cart clearing can continue without session storage. */ }
+  state.pendingOrderReference = newCheckoutReference();
+  state.cart = [];
+  persistCart();
+  renderCart();
+}
+
+async function handlePaymentReturn(returnState) {
+  const params = new URLSearchParams(window.location.search);
+  const orderId = params.get("order") || "";
+  if (!orderId || !["success", "cancelled"].includes(returnState)) return false;
+  let result;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    result = await window.JacohAPI.request("/api/customer/orders/" + encodeURIComponent(orderId) + "/payment");
+    if (result.paymentStatus !== "pending") break;
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+  }
+  window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+  showOrderSuccess(result.receipt, returnState);
+  return true;
+}
+
+async function loadOnlinePaymentOptions() {
+  const choice = document.getElementById("online-payment-choice");
+  const methods = document.getElementById("online-payment-methods");
+  if (!choice || !methods) return;
+  try {
+    const options = await window.JacohAPI.request("/api/payments/options");
+    choice.hidden = !options.enabled;
+    const availableMethods = (options.methods || []).map((method) => options.labels?.[method] || method).join(" · ");
+    methods.textContent = availableMethods ? "Pay securely with " + availableMethods : "Secure checkout";
+  } catch {
+    choice.hidden = true;
+  }
+}
+
+document.querySelectorAll('input[name="payment"]').forEach((radio) => {
+  radio.addEventListener("change", () => {
+    const online = document.querySelector('input[name="payment"]:checked')?.value === "paymongo";
+    const codNote = document.getElementById("cod-penalty-note");
+    if (codNote) codNote.hidden = online;
+  });
+});
+
 document.getElementById("checkout-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!event.currentTarget.reportValidity()) return;
@@ -800,17 +861,19 @@ document.getElementById("checkout-form").addEventListener("submit", async (event
     const result = await window.JacohAPI.request("/api/orders", { method: "POST", body: JSON.stringify({
       name: `${values.get("firstName")} ${values.get("lastName")}`.trim(), email: values.get("email"), phone: values.get("phone"),
       address: values.get("address"), city: values.get("city"), postalCode: values.get("postal"), notes: values.get("notes"),
-      paymentMethod: "cash_on_delivery", logisticsProvider: values.get("logistics") || "", idempotencyKey: state.pendingOrderReference,
+      paymentMethod: values.get("payment") || "cash_on_delivery", logisticsProvider: values.get("logistics") || "", idempotencyKey: state.pendingOrderReference,
       items: state.cart.map((item) => ({ id: item.id, size: item.size, color: item.color, quantity: item.quantity }))
     }) });
     if (!result.receipt?.items?.length) throw new Error("Your order was saved, but its receipt could not be loaded. Retry to retrieve the saved order without placing it again.");
-    try { sessionStorage.removeItem("jacoh-checkout-reference"); } catch { /* Continue clearing the local cart after a confirmed order. */ }
-    state.pendingOrderReference = newCheckoutReference();
-    state.cart = [];
-    persistCart();
-    renderCart();
+    clearCartAfterOrder();
+    if (result.paymentMethod === "paymongo" && result.checkoutUrl) {
+      window.location.assign(result.checkoutUrl);
+      return;
+    }
     showOrderSuccess(result.receipt);
     form.reset();
+    const codNote = document.getElementById("cod-penalty-note");
+    if (codNote) codNote.hidden = false;
   } catch (error) {
     if (error.status && error.status < 500) {
       state.pendingOrderReference = newCheckoutReference();
@@ -864,10 +927,13 @@ else {
   renderProducts();
   renderCart();
   const resumeCheckout = new URLSearchParams(window.location.search).get("checkout") === "1";
-  Promise.all([loadCatalog(), state.sessionPromise]).then(() => {
+  loadOnlinePaymentOptions();
+  Promise.all([loadCatalog(), state.sessionPromise]).then(async () => {
     if (state.catalogReady) { pruneCart(); renderCart(); }
+    const paymentReturn = new URLSearchParams(window.location.search).get("payment");
+    if (paymentReturn && await handlePaymentReturn(paymentReturn)) return;
     if (!resumeCheckout) return;
     window.history.replaceState(null, "", "/");
     if (state.cart.length && state.catalogReady) openCheckout();
-  });
+  }).catch((error) => showToast(error.message || "Could not load your order status."));
 }
