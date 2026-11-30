@@ -500,3 +500,10 @@ body.customer-inquiries-active > :not(#customer-inquiries-page) { display: none 
 
 
 .workspace-content .status-awaiting_payment, .status-awaiting_payment { color: #74540d; background: #fff2d4; }
+
+/* Transaction scope and automatic dashboard refresh. */
+.transaction-sync-tools { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; margin:0 0 24px; padding:16px; border:1px solid var(--border, #d9d7cf); }
+.transaction-sync-tools label { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:11px; font-weight:700; letter-spacing:.08em; }
+.transaction-sync-tools select { max-width:100%; padding:8px; color:inherit; background:transparent; border:1px solid var(--border, #d9d7cf); font:inherit; }
+.transaction-sync-tools [data-sync-status] { font-size:11px; color:var(--muted, #68665f); }
+.transaction-sync-tools p { flex-basis:100%; margin:0; font-size:12px; line-height:1.5; }

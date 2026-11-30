@@ -194,10 +194,24 @@ async function applyAutoSuspension(db, orderId, actorId) {
   return { applied: true, until, email: row.email };
 }
 
-async function scopedOrderRows(pool, user, limit = 100) {
+function transactionScopeFromUrl(url) {
+  const requested = url?.searchParams.get("transactions");
+  if (requested && !["live", "demo"].includes(requested)) {
+    throw Object.assign(new Error("Choose live or demo transactions."), { statusCode: 400 });
+  }
+  return requested || (paymongo.paymentConfiguration().enabled && paymongo.paymentConfiguration().testMode ? "demo" : "live");
+}
+
+function transactionCondition(scope, alias = "o") {
+  if (!["live", "demo"].includes(scope)) throw Object.assign(new Error("Invalid transaction scope."), { statusCode: 400 });
+  if (!["o", "so"].includes(alias)) throw new Error("Invalid order alias.");
+  return alias + ".id " + (scope === "demo" ? "LIKE" : "NOT LIKE") + " 'JH-TEST-%'";
+}
+
+async function scopedOrderRows(pool, user, limit = 100, transactionScope = null) {
   const teamWide = sharesStoreData(user);
   const params = teamWide ? [] : [user.id];
-  const scope = teamWide ? "" : " AND oi.seller_id=?";
+  const scope = (teamWide ? "" : " AND oi.seller_id=?") + (transactionScope ? " AND " + transactionCondition(transactionScope) : "");
   const amount = teamWide ? "o.total" : "SUM(oi.unit_price*oi.quantity)";
   const [rows] = await pool.execute(
     `SELECT o.id,o.status,o.payment_method paymentMethod,o.payment_status paymentStatus,o.logistics_provider logisticsProvider,${amount} total,o.created_at,c.full_name customer_name,c.email,c.phone,c.address,c.city,c.postal_code,
@@ -211,14 +225,14 @@ async function scopedOrderRows(pool, user, limit = 100) {
   return rows.map((row) => ({ ...row, statusLabel: statusLabels[row.status], logisticsName: logisticsName(row.logisticsProvider), total: Number(row.total), itemQuantity: Number(row.item_quantity) }));
 }
 
-async function dashboard(pool, user) {
+async function dashboard(pool, user, transactionScope = "live") {
   const ownerAccess = sharesStoreData(user); // true for owner and staff: team-wide data
   const sellerParam = ownerAccess ? [] : [user.id];
   const salesScope = ownerAccess ? "" : " AND EXISTS (SELECT 1 FROM order_items x WHERE x.order_id=o.id AND x.seller_id=?)";
   const [metricRows] = ownerAccess
-    ? await pool.execute("SELECT COALESCE(SUM(o.total),0) gross_sales,COUNT(*) orders FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%'")
-    : await pool.execute("SELECT COALESCE(SUM(i.unit_price*i.quantity),0) gross_sales,COUNT(DISTINCT o.id) orders FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' AND i.seller_id=?", sellerParam);
-  const [customerRows] = await pool.execute(`SELECT COUNT(DISTINCT o.customer_id) customers FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%'${salesScope}`, sellerParam);
+    ? await pool.execute(`SELECT COALESCE(SUM(o.total),0) gross_sales,COUNT(*) orders FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)}`)
+    : await pool.execute(`SELECT COALESCE(SUM(i.unit_price*i.quantity),0) gross_sales,COUNT(DISTINCT o.id) orders FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} AND i.seller_id=?`, sellerParam);
+  const [customerRows] = await pool.execute(`SELECT COUNT(DISTINCT o.customer_id) customers FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)}${salesScope}`, sellerParam);
   const [inquiryRows] = await pool.execute(`SELECT COUNT(*) inquiries FROM inquiries WHERE status<>'resolved'${ownerAccess ? "" : " AND seller_id=?"}`, ownerAccess ? [] : [user.id]);
   const [products] = await pool.execute(
     `SELECT p.id,p.seller_id sellerId,p.sku,p.name,p.description,p.category,p.color,p.price,p.image,p.sizes,p.colors,p.stock,p.active
@@ -230,13 +244,13 @@ async function dashboard(pool, user) {
      FROM products p WHERE p.active=0 ORDER BY p.updated_at DESC LIMIT 200`
   );
   const archivedProducts = archivedRows.map((item) => ({ ...item, sellerId: Number(item.sellerId), price: Number(item.price), stock: Number(item.stock), active: Boolean(item.active), sizes: parsed(item.sizes), colors: parsed(item.colors) }));
-  const orders = await scopedOrderRows(pool, user, 100);
+  const orders = await scopedOrderRows(pool, user, 100, transactionScope);
   const [customers] = await pool.execute(ownerAccess
     ? `SELECT c.id,c.full_name name,c.email,c.phone,COUNT(DISTINCT o.id) orderCount,COALESCE(SUM(o.total),0) lifetimeSpend,MAX(o.created_at) lastOrder
-       FROM customers c JOIN orders o ON o.customer_id=c.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`
+       FROM customers c JOIN orders o ON o.customer_id=c.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`
     : `SELECT c.id,c.full_name name,c.email,c.phone,COUNT(DISTINCT o.id) orderCount,COALESCE(SUM(ci.unit_price*ci.quantity),0) lifetimeSpend,MAX(o.created_at) lastOrder
        FROM customers c JOIN orders o ON o.customer_id=c.id JOIN order_items ci ON ci.order_id=o.id AND ci.seller_id=?
-       WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`, sellerParam);
+       WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`, sellerParam);
   const [movements] = await pool.execute(
     `SELECT m.id,m.product_id productId,p.name productName,p.sku,m.movement_type movementType,m.quantity_delta quantityDelta,m.reference_id referenceId,m.created_at createdAt
      FROM stock_movements m JOIN products p ON p.id=m.product_id ORDER BY m.created_at DESC LIMIT 100`
@@ -244,12 +258,12 @@ async function dashboard(pool, user) {
   const [inquiries] = await pool.execute(`SELECT id,customer_name name,customer_email email,subject,message,status,response,created_at createdAt FROM inquiries WHERE 1=1${ownerAccess ? "" : " AND seller_id=?"} ORDER BY created_at DESC LIMIT 100`, ownerAccess ? [] : [user.id]);
   const [topProducts] = await pool.execute(
     `SELECT i.product_id productId,i.item_name name,SUM(i.quantity) unitsOrdered FROM order_items i JOIN orders o ON o.id=i.order_id
-     WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%'${ownerAccess ? "" : " AND i.seller_id=?"}
+     WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)}${ownerAccess ? "" : " AND i.seller_id=?"}
      GROUP BY i.product_id,i.item_name ORDER BY unitsOrdered DESC LIMIT 5`, ownerAccess ? [] : [user.id]
   );
   const [dailyRevenue] = await pool.execute(ownerAccess
-    ? `SELECT DATE(o.created_at) AS day,SUM(o.total) revenue FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' AND o.created_at>=(CURRENT_DATE-29) GROUP BY DATE(o.created_at) ORDER BY day`
-    : `SELECT DATE(o.created_at) AS day,SUM(i.unit_price*i.quantity) revenue FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' AND o.created_at>=(CURRENT_DATE-29) AND i.seller_id=? GROUP BY DATE(o.created_at) ORDER BY day`, sellerParam);
+    ? `SELECT DATE(o.created_at) AS day,SUM(o.total) revenue FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} AND o.created_at>=(CURRENT_DATE-29) GROUP BY DATE(o.created_at) ORDER BY day`
+    : `SELECT DATE(o.created_at) AS day,SUM(i.unit_price*i.quantity) revenue FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} AND o.created_at>=(CURRENT_DATE-29) AND i.seller_id=? GROUP BY DATE(o.created_at) ORDER BY day`, sellerParam);
   let staff = []; let sellers = []; let customerAccounts = []; let activityRows = [];
   if (user.account_type === "owner") {
     const [users] = await pool.execute("SELECT id,email,full_name name,account_type accountType,active,created_at createdAt FROM users WHERE account_type IN ('owner','seller') ORDER BY account_type,email");
@@ -257,8 +271,8 @@ async function dashboard(pool, user) {
     const [sellerRows] = await pool.execute(
       `SELECT u.id,u.email,u.full_name name,u.active,
          (SELECT COUNT(*) FROM products p WHERE p.seller_id=u.id AND p.active=1) products,
-         (SELECT COUNT(DISTINCT oi.order_id) FROM order_items oi JOIN orders so ON so.id=oi.order_id WHERE oi.seller_id=u.id AND so.status<>'cancelled' AND so.payment_status IN ('paid','due_on_delivery') AND so.id NOT LIKE 'JH-TEST-%') orders,
-         (SELECT COALESCE(SUM(oi.unit_price*oi.quantity),0) FROM order_items oi JOIN orders so ON so.id=oi.order_id WHERE oi.seller_id=u.id AND so.status<>'cancelled' AND so.payment_status IN ('paid','due_on_delivery') AND so.id NOT LIKE 'JH-TEST-%') sales
+         (SELECT COUNT(DISTINCT oi.order_id) FROM order_items oi JOIN orders so ON so.id=oi.order_id WHERE oi.seller_id=u.id AND so.status<>'cancelled' AND so.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope, 'so')}) orders,
+         (SELECT COALESCE(SUM(oi.unit_price*oi.quantity),0) FROM order_items oi JOIN orders so ON so.id=oi.order_id WHERE oi.seller_id=u.id AND so.status<>'cancelled' AND so.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope, 'so')}) sales
        FROM users u WHERE u.account_type='seller' GROUP BY u.id ORDER BY u.created_at`
     );
     sellers = sellerRows.map((row) => ({ ...row, id: Number(row.id), active: Boolean(row.active), products: Number(row.products), orders: Number(row.orders), sales: Number(row.sales) }));
@@ -279,6 +293,8 @@ async function dashboard(pool, user) {
     activityRows = logs;
   }
   return {
+    transactionScope,
+    generatedAt: new Date().toISOString(),
     user: safeUser(user),
     metrics: { grossSales: Number(metricRows[0].gross_sales), orders: Number(metricRows[0].orders), customers: Number(customerRows[0].customers), inquiries: Number(inquiryRows[0].inquiries) },
     products: cleanProducts, archivedProducts, lowStock: cleanProducts.filter((product) => product.stock < 10), orders,
@@ -557,55 +573,39 @@ function validOlapDate(value) {
 }
 
 async function olapSummary(pool, url) {
-  const today = new Date().toISOString().slice(0, 10);
-  const defaultFrom = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
+  const transactionScope = transactionScopeFromUrl(url);
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
+  const defaultFrom = new Date(Date.now() - 29 * 86400000).toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
   const from = url.searchParams.get("from") || defaultFrom;
   const to = url.searchParams.get("to") || today;
   const groupBy = url.searchParams.get("groupBy") || "month";
-  if (!validOlapDate(from) || !validOlapDate(to) || from > to) throw Object.assign(new Error("Choose a valid OLAP date range."), { statusCode: 400 });
+  if (!validOlapDate(from) || !validOlapDate(to) || from > to) throw Object.assign(new Error("Choose a valid report date range."), { statusCode: 400 });
+  const localDate = "(o.created_at AT TIME ZONE 'Asia/Manila')::date";
   const groupExpressions = {
-    day: "to_char(d.calendar_date,'YYYY-MM-DD')",
-    month: "to_char(d.calendar_date,'YYYY-MM')",
+    day: "to_char(" + localDate + ",'YYYY-MM-DD')",
+    month: "to_char(" + localDate + ",'YYYY-MM')",
     category: "COALESCE(NULLIF(p.category,''),'Uncategorized')",
-    product: "p.product_name",
-    seller: "s.seller_name",
-    status: "REPLACE(f.order_status,'_',' ')"
+    product: "p.name",
+    seller: "s.full_name",
+    status: "REPLACE(o.status,'_',' ')"
   };
-  const groupKeys = {
-    day: "d.calendar_date,groupLabel",
-    month: "EXTRACT(YEAR FROM d.calendar_date),EXTRACT(MONTH FROM d.calendar_date),groupLabel",
-    category: "groupLabel",
-    product: "p.product_key,p.product_name",
-    seller: "s.seller_key,s.seller_name",
-    status: "f.order_status,groupLabel"
-  };
-  if (!Object.prototype.hasOwnProperty.call(groupExpressions, groupBy)) throw Object.assign(new Error("Choose a supported OLAP grouping."), { statusCode: 400 });
-  const [totalsRows] = await pool.execute(
-    `SELECT COUNT(DISTINCT CASE WHEN f.order_status<>'cancelled' THEN f.order_id END) activeOrders,
-       COUNT(DISTINCT CASE WHEN f.order_status='cancelled' THEN f.order_id END) cancelledOrders,
-       COALESCE(SUM(CASE WHEN f.order_status<>'cancelled' THEN f.quantity ELSE 0 END),0) units,
-       COALESCE(SUM(CASE WHEN f.order_status<>'cancelled' THEN f.line_value ELSE 0 END),0) grossItemValue
-     FROM olap_fact_sales f JOIN olap_dim_date d ON d.date_key=f.date_key WHERE d.calendar_date BETWEEN ? AND ?`, [from, to]
-  );
-  const groupOrder = groupBy === "day" || groupBy === "month" ? "MIN(d.calendar_date) ASC" : "grossItemValue DESC,groupLabel ASC";
-  const [rows] = await pool.execute(
-    `SELECT ${groupExpressions[groupBy]} groupLabel,
-       COUNT(DISTINCT CASE WHEN f.order_status<>'cancelled' THEN f.order_id END) activeOrders,
-       COUNT(DISTINCT CASE WHEN f.order_status='cancelled' THEN f.order_id END) cancelledOrders,
-       COALESCE(SUM(CASE WHEN f.order_status<>'cancelled' THEN f.quantity ELSE 0 END),0) units,
-       COALESCE(SUM(CASE WHEN f.order_status<>'cancelled' THEN f.line_value ELSE 0 END),0) grossItemValue
-     FROM olap_fact_sales f JOIN olap_dim_date d ON d.date_key=f.date_key
-     JOIN olap_dim_product p ON p.product_key=f.product_key JOIN olap_dim_seller s ON s.seller_key=f.seller_key
-     WHERE d.calendar_date BETWEEN ? AND ? GROUP BY ${groupKeys[groupBy]} ORDER BY ${groupOrder} LIMIT 200`, [from, to]
-  );
-  const [refreshRows] = await pool.execute("SELECT created_at refreshedAt,fact_row_count factRowCount FROM olap_refresh_runs ORDER BY id DESC LIMIT 1");
+  const groupKeys = { day: "groupLabel", month: "groupLabel", category: "groupLabel", product: "p.id,p.name", seller: "s.id,s.full_name", status: "o.status,groupLabel" };
+  if (!Object.prototype.hasOwnProperty.call(groupExpressions, groupBy)) throw Object.assign(new Error("Choose a supported report grouping."), { statusCode: 400 });
+  const source = "FROM orders o JOIN order_items f ON f.order_id=o.id JOIN products p ON p.id=f.product_id JOIN users s ON s.id=f.seller_id";
+  const filter = localDate + " BETWEEN ? AND ? AND o.payment_status IN ('paid','due_on_delivery') AND " + transactionCondition(transactionScope);
+  const measures = "COUNT(DISTINCT CASE WHEN o.status<>'cancelled' THEN o.id END) activeOrders, COUNT(DISTINCT CASE WHEN o.status='cancelled' THEN o.id END) cancelledOrders, COALESCE(SUM(CASE WHEN o.status<>'cancelled' THEN f.quantity ELSE 0 END),0) units, COALESCE(SUM(CASE WHEN o.status<>'cancelled' THEN f.unit_price*f.quantity ELSE 0 END),0) grossItemValue";
+  const [totalsRows] = await pool.execute("SELECT " + measures + " " + source + " WHERE " + filter, [from, to]);
+  const groupOrder = groupBy === "day" || groupBy === "month" ? "groupLabel ASC" : "grossItemValue DESC,groupLabel ASC";
+  const [rows] = await pool.execute("SELECT " + groupExpressions[groupBy] + " groupLabel," + measures + " " + source + " WHERE " + filter + " GROUP BY " + groupKeys[groupBy] + " ORDER BY " + groupOrder + " LIMIT 200", [from, to]);
   const total = totalsRows[0] || {};
   return {
-    from, to, groupBy,
+    from, to, groupBy, transactionScope, live: true, generatedAt: new Date().toISOString(),
     totals: { activeOrders: Number(total.activeOrders || 0), cancelledOrders: Number(total.cancelledOrders || 0), units: Number(total.units || 0), grossItemValue: Number(total.grossItemValue || 0) },
     rows: rows.map((row) => ({ ...row, activeOrders: Number(row.activeOrders), cancelledOrders: Number(row.cancelledOrders), units: Number(row.units), grossItemValue: Number(row.grossItemValue) })),
-    lastRefresh: refreshRows[0] ? { refreshedAt: refreshRows[0].refreshedAt, factRowCount: Number(refreshRows[0].factRowCount) } : null,
-    measureNote: "Gross merchandise value excludes cancelled orders and delivery fees. Cash-on-delivery is due on delivery; PayMongo sales count after payment is confirmed."
+    lastRefresh: null,
+    measureNote: transactionScope === "demo"
+      ? "Demo transactions only. No real payment was collected. Item value excludes delivery fees and cancellations."
+      : "Live and cash-on-delivery transactions only. Test payments are excluded. COD is due on delivery; online payments count after confirmation."
   };
 }
 
@@ -1083,12 +1083,12 @@ async function dispatchApi(request, response, url, pool) {
     try { return json(response, 200, await olapSummary(pool, url)); }
     catch (error) { if (error.statusCode) return fail(response, error.statusCode, error.message, "invalid_olap_filter"); throw error; }
   }
-  if (method === "GET" && route === "/api/dashboard") return json(response, 200, await dashboard(pool, user));
-  if (method === "GET" && route === "/api/orders") return json(response, 200, { orders: await scopedOrderRows(pool, user) });
-  if (method === "GET" && route === "/api/customers") { const data = await dashboard(pool, user); return json(response, 200, { customers: data.customers }); }
-  if (method === "GET" && route === "/api/inquiries") { const data = await dashboard(pool, user); return json(response, 200, { inquiries: data.inquiries }); }
+  if (method === "GET" && route === "/api/dashboard") return json(response, 200, await dashboard(pool, user, transactionScopeFromUrl(url)));
+  if (method === "GET" && route === "/api/orders") return json(response, 200, { orders: await scopedOrderRows(pool, user, 100, transactionScopeFromUrl(url)) });
+  if (method === "GET" && route === "/api/customers") { const data = await dashboard(pool, user, transactionScopeFromUrl(url)); return json(response, 200, { customers: data.customers }); }
+  if (method === "GET" && route === "/api/inquiries") { const data = await dashboard(pool, user, transactionScopeFromUrl(url)); return json(response, 200, { inquiries: data.inquiries }); }
   if (method === "GET" && route === "/api/reports") {
-    const data = await dashboard(pool, user);
+    const data = await dashboard(pool, user, transactionScopeFromUrl(url));
     return json(response, 200, { metrics: data.metrics, dailyRevenue: data.dailyRevenue, topProducts: data.topProducts });
   }
 
@@ -1226,7 +1226,7 @@ async function dispatchApi(request, response, url, pool) {
 
   if (method === "GET" && route === "/api/staff") {
     if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
-    const data = await dashboard(pool, user); return json(response, 200, { staff: data.staff, sellers: data.sellers });
+    const data = await dashboard(pool, user, transactionScopeFromUrl(url)); return json(response, 200, { staff: data.staff, sellers: data.sellers });
   }
   if (method === "POST" && route === "/api/staff") {
     if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");

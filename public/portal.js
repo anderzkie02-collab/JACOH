@@ -4,6 +4,20 @@
   const api = window.JacohAPI;
   let dashboardData = null;
   let olapData = null;
+  let transactionScope = null;
+  try {
+    const saved = localStorage.getItem("jacoh-transaction-scope");
+    if (saved === "live" || saved === "demo") transactionScope = saved;
+  } catch { /* Keep the server default when local storage is unavailable. */ }
+  let dashboardSequence = 0;
+  let dashboardRequests = 0;
+  let olapSequence = 0;
+  function dashboardPath() {
+    return "/api/dashboard" + (transactionScope ? "?transactions=" + encodeURIComponent(transactionScope) : "");
+  }
+  function scopeLabel(data) {
+    return data.transactionScope === "demo" ? "Demo transactions" : "Live and cash on delivery";
+  }
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const money = (value) => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", maximumFractionDigits: 0 }).format(Number(value) || 0).replace("PHP", "₱").replace(/\s/g, "");
   const date = (value) => value ? new Intl.DateTimeFormat("en-PH", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(value)) : "—";
@@ -36,8 +50,8 @@
     "stock-records": "Review inventory receipts and order stock movements.",
     inquiries: "Review customer messages and save a response.",
     activity: "Review the Owner audit trail.",
-    reports: "Review cash-on-delivery order value and product performance.",
-    analytics: "Explore a refreshed, aggregated sales data mart. COD value is not payment received.",
+    reports: "Review confirmed online and cash-on-delivery order value and product performance.",
+    analytics: "Explore current transaction totals by date, product, category and seller. The selected Live or Demo view applies.",
   };
   function imageDropField(value) {
     return `<div class="image-drop" data-image-drop><span class="image-drop-label">PRODUCT IMAGE</span>
@@ -198,15 +212,15 @@
     if (!dashboardData) return notify("Report data is not ready yet.");
     const data = dashboardData;
     const rows = [
-      ["JACOH OPERATIONS REPORT"], ["Generated", new Date().toISOString()], ["Scope", data.user.accountType === "owner" ? "Owner / store-wide" : `Seller / ${data.user.name}`],
-      [], ["SUMMARY"], ["Metric", "Value"], ["Order value due on delivery (PHP)", data.metrics.grossSales], ["Orders", data.metrics.orders], ["Customers", data.metrics.customers], ["Open inquiries", data.metrics.inquiries],
+      ["JACOH OPERATIONS REPORT"], ["Generated", new Date().toISOString()], ["Scope", data.user.accountType === "owner" ? "Owner / store-wide" : `Seller / ${data.user.name}`], ["Transactions", scopeLabel(data)],
+      [], ["SUMMARY"], ["Metric", "Value"], [data.transactionScope === "demo" ? "Demo order value (PHP, no real payment)" : "Confirmed online / COD order value (PHP)", data.metrics.grossSales], ["Orders", data.metrics.orders], ["Customers", data.metrics.customers], ["Open inquiries", data.metrics.inquiries],
       [], ["DAILY ORDER VALUE - LAST 30 DAYS"], ["Date", "Order value (PHP)"], ...data.dailyRevenue.map((item) => [reportDate(item.day), item.revenue]),
       [], ["TOP PRODUCTS"], ["Product", "Units ordered"], ...data.topProducts.map((item) => [item.name, item.unitsOrdered]),
       [], ["RECENT ORDERS"], ["Order ID", "Items", "Total due (PHP)", "Status", "Created"], ...data.orders.map((item) => [item.id, item.items, item.total, item.status, reportDate(item.created_at, true)])
     ];
     const csv = "\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a"); link.href = url; link.download = `jacoh-${data.user.accountType}-report-${new Date().toISOString().slice(0, 10)}.csv`; link.click();
+    const link = document.createElement("a"); link.href = url; link.download = `jacoh-${data.user.accountType}-${data.transactionScope}-report-${new Date().toISOString().slice(0, 10)}.csv`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify("Your account-scoped CSV report has been downloaded.");
   }
@@ -218,23 +232,27 @@
     panel.querySelector("[data-olap-metrics]").innerHTML = `${statCard("ACTIVE ORDERS", data.totals.activeOrders, "Non-cancelled", "↗")}${statCard("CANCELLED", data.totals.cancelledOrders, "In selected period", "×")}${statCard("UNITS", data.totals.units, "Non-cancelled order lines", "▤")}${statCard("GROSS ITEM VALUE", money(data.totals.grossItemValue), "Excludes delivery / cancellations", "₱")}`;
     const rows = data.rows.length ? data.rows.map((item) => `<tr data-olap-row><td data-label="${esc(labels[data.groupBy] || "GROUP")}"><strong>${esc(item.groupLabel)}</strong></td><td data-label="ORDERS">${Number(item.activeOrders)}</td><td data-label="CANCELLED">${Number(item.cancelledOrders)}</td><td data-label="UNITS">${Number(item.units)}</td><td data-label="GROSS ITEM VALUE"><strong>${money(item.grossItemValue)}</strong></td></tr>`).join("") : `<tr><td colspan="5" class="empty-table">No saved order lines fall within this date range.</td></tr>`;
     panel.querySelector("[data-olap-rows]").innerHTML = rows;
-    const refreshed = data.lastRefresh ? `Last refreshed ${dateTime(data.lastRefresh.refreshedAt)} · ${Number(data.lastRefresh.factRowCount).toLocaleString()} order lines in the mart.` : "No previous refresh is recorded.";
+    const refreshed = data.live ? `Live transaction data updated ${dateTime(data.generatedAt)}.` : data.lastRefresh ? `Last refreshed ${dateTime(data.lastRefresh.refreshedAt)} · ${Number(data.lastRefresh.factRowCount).toLocaleString()} order lines in the mart.` : "No previous refresh is recorded.";
     panel.querySelector("[data-olap-refresh-status]").textContent = `${refreshed} ${data.measureNote}`;
     panel.querySelector('[data-action="download-olap-report"]').disabled = !data.rows.length;
   }
   async function loadOlap(refreshData = false) {
     const panel = root.querySelector("#analytics");
     if (!panel || root.dataset.workspaceRole !== "owner") return;
+    const requestVersion = ++olapSequence;
+    const requestedScope = transactionScope;
     const form = panel.querySelector("[data-olap-filter-form]");
     const status = panel.querySelector("[data-olap-refresh-status]");
     const runButton = form.querySelector('[type="submit"]');
     const refreshButton = panel.querySelector('[data-action="refresh-olap"]');
     runButton.disabled = true; refreshButton.disabled = true;
-    status.textContent = refreshData ? "Refreshing the OLAP data mart from saved orders…" : "Loading the selected OLAP aggregation…";
+    status.textContent = "Loading current transaction totals…";
     try {
-      if (refreshData) await api.request("/api/olap/refresh", { method: "POST", body: "{}" });
+      // Analytics reads current order data; no snapshot refresh is needed.
       const params = new URLSearchParams(Object.fromEntries(new FormData(form).entries()));
+      if (transactionScope) params.set("transactions", transactionScope);
       const data = await api.request(`/api/olap/summary?${params.toString()}`);
+      if (requestVersion !== olapSequence || panel !== root.querySelector("#analytics") || requestedScope !== transactionScope) return;
       olapData = data;
       renderOlap(data);
     } catch (error) {
@@ -246,14 +264,14 @@
   function downloadOlapReport() {
     if (!olapData) return notify("Run an OLAP analysis before downloading a report.");
     const labels = { day: "Day", month: "Month", category: "Category", product: "Product", seller: "Seller", status: "Order status" };
-    const rows = [["JACOH OWNER OLAP REPORT"],["Generated",new Date().toISOString()],["Date range",`${olapData.from} to ${olapData.to}`],["Grouped by",labels[olapData.groupBy] || olapData.groupBy],["Measure",olapData.measureNote],[],[labels[olapData.groupBy] || "Group","Active orders","Cancelled orders","Units","Gross item value (PHP)"],...olapData.rows.map((item) => [item.groupLabel,item.activeOrders,item.cancelledOrders,item.units,item.grossItemValue])];
+    const rows = [["JACOH OWNER OLAP REPORT"],["Generated",new Date().toISOString()],["Transactions",scopeLabel(olapData)],["Date range",`${olapData.from} to ${olapData.to}`],["Grouped by",labels[olapData.groupBy] || olapData.groupBy],["Measure",olapData.measureNote],[],[labels[olapData.groupBy] || "Group","Active orders","Cancelled orders","Units","Gross item value (PHP)"],...olapData.rows.map((item) => [item.groupLabel,item.activeOrders,item.cancelledOrders,item.units,item.grossItemValue])];
     const csv = "\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a"); link.href = url; link.download = `jacoh-owner-olap-${olapData.from}-to-${olapData.to}.csv`; link.click();
+    const link = document.createElement("a"); link.href = url; link.download = `jacoh-owner-${olapData.transactionScope}-olap-${olapData.from}-to-${olapData.to}.csv`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify("The Owner-only OLAP aggregation has been downloaded.", "workspace-message");
   }
-  function selectWorkspacePanel(requestedId, updateUrl = false) {
+  function selectWorkspacePanel(requestedId, updateUrl = false, preserveScroll = false) {
     const links = [...root.querySelectorAll("[data-workspace-nav]")];
     const activeLink = links.find((link) => link.dataset.workspaceNav === requestedId);
     const panelId = activeLink && Object.prototype.hasOwnProperty.call(workspaceTargets, requestedId) ? requestedId : "overview";
@@ -289,8 +307,10 @@
       history.pushState({ workspacePanel: panelId }, "", `${location.pathname}${location.search}#${panelId}`);
     }
     const main = root.querySelector(".workspace-main");
-    if (main) main.scrollTop = 0;
-    window.scrollTo(0, 0);
+    if (!preserveScroll) {
+      if (main) main.scrollTop = 0;
+      window.scrollTo(0, 0);
+    }
     if (panelId === "analytics" && root.dataset.workspaceRole === "owner" && root.dataset.olapInitialized !== "true") {
       root.dataset.olapInitialized = "true";
       void loadOlap(true);
@@ -353,7 +373,7 @@
   function orderRows(orders) {
     if (!orders.length) return `<tr><td colspan="6" class="empty-table">No orders yet. New customer checkouts will appear here.</td></tr>`;
     return orders.map((order) => {
-      const paymentLabel = order.paymentMethod === "cash_on_delivery"
+      const paymentLabel = order.id.startsWith("JH-TEST-") ? "DEMO PAYMENT · NO MONEY CHARGED" : order.paymentMethod === "cash_on_delivery"
         ? "COD · DUE ON DELIVERY"
         : order.paymentStatus === "paid" ? "PAID ONLINE" : "PAYMENT PENDING";
       const statusControl = order.status === "awaiting_payment" || order.status === "completed" || order.status === "cancelled"
@@ -390,10 +410,10 @@
       return `<tr data-customer-account-row data-search-row="${esc(`${item.name} ${item.email}`)}"><td data-label="CUSTOMER ACCOUNT"><strong>${esc(item.name)}</strong><small>${esc(item.email)} · joined ${date(item.createdAt)}</small></td><td data-label="ACCESS STATE"><span class="status-pill ${stateClass}">${label}</span></td><td data-label="REPORTED VIOLATION / REASON" class="customer-violation-cell">${violation}</td><td data-label="ACTIONS"><button class="table-action" type="button" data-action="suspend-customer" data-id="${esc(item.id)}">${suspendLabel}</button>${accessAction}</td></tr>`;
     }).join("");
   }
-  function customersPanel(customers, customerAccounts = null) {
+  function customersPanel(customers, customerAccounts = null, transactionScope = "live") {
     const rows = customers.length ? customers.map((item) => `<tr><td><strong>${esc(item.name)}</strong><small>${esc(item.email)}</small></td><td>${item.orderCount}</td><td>${money(item.lifetimeSpend)}</td><td>${date(item.lastOrder)}</td></tr>`).join("") : `<tr><td class="empty-table" colspan="4">Customer order history will appear here after the first order.</td></tr>`;
     const accountSection = customerAccounts ? `<section class="customer-access-panel"><div class="customer-access-heading"><div><div class="eyebrow">OWNER / ACCOUNT ACCESS</div><h3>REGISTERED CUSTOMER ACCOUNTS</h3><p>Record reported violations when applying restrictions. Temporary suspensions expire automatically; email notifications are not configured.</p></div><div class="customer-access-tools"><input type="search" data-customer-account-search aria-label="Search registered customer accounts" placeholder="Search name or email" /><span class="customer-account-count">${customerAccounts.length} ACCOUNTS</span></div></div><div class="table-scroll customer-access-table"><table><thead><tr><th>CUSTOMER ACCOUNT</th><th>ACCESS STATE</th><th>REPORTED VIOLATION / REASON</th><th>ACTIONS</th></tr></thead><tbody>${customerAccessRows(customerAccounts)}</tbody></table></div><p class="customer-search-empty" data-customer-search-empty hidden>No registered customer accounts match that search.</p><div class="panel-footnote">SUSPENDED CUSTOMERS CANNOT SIGN IN, SEND INQUIRIES OR PLACE GUEST ORDERS USING THEIR ACCOUNT EMAIL.</div></section>` : "";
-    return `<section class="dashboard-panel table-panel module-panel" id="customers"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">CUSTOMER DIRECTORY</div><h2>CUSTOMERS</h2></div></div><div class="table-scroll"><table><thead><tr><th>CUSTOMER</th><th>ORDERS</th><th>LIFETIME SPEND</th><th>LAST ORDER</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">CUSTOMER DATA FROM NON-CANCELLED STORE ORDERS</div>${accountSection}</section>`;
+    return `<section class="dashboard-panel table-panel module-panel" id="customers"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">CUSTOMER DIRECTORY</div><h2>CUSTOMERS</h2></div></div><div class="table-scroll"><table><thead><tr><th>CUSTOMER</th><th>ORDERS</th><th>${transactionScope === "demo" ? "DEMO ORDER VALUE" : "ORDER VALUE"}</th><th>LAST ORDER</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">CUSTOMER DATA FROM NON-CANCELLED STORE ORDERS</div>${accountSection}</section>`;
   }
   function stockPanel(movements) {
     const rows = movements.length ? movements.map((item) => `<tr><td>ST-${String(item.id).padStart(5,"0")}</td><td>${esc(item.productName)}<small>${esc(item.sku)}</small></td><td>${esc(item.movementType)}</td><td>${Number(item.quantityDelta) > 0 ? "+" : ""}${Number(item.quantityDelta)}</td><td>${date(item.createdAt)}</td></tr>`).join("") : `<tr><td class="empty-table" colspan="5">Stock receipts and sales will appear here.</td></tr>`;
@@ -406,7 +426,7 @@
   function analyticsPanel() {
     const to = new Date().toISOString().slice(0, 10);
     const from = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
-    return `<section class="dashboard-panel table-panel module-panel olap-module" id="analytics"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">OWNER / SALES DATA MART</div><h2>OLAP ANALYTICS</h2></div><div class="olap-actions"><button class="panel-link" type="button" data-action="refresh-olap">REFRESH DATA ↻</button><button class="panel-link" type="button" data-action="download-olap-report" disabled>DOWNLOAD CSV ↗</button></div></div><p class="olap-explainer">Explore order-line data by date, product, category, Seller or order status. Refresh syncs operational orders to the analytical tables.</p><form class="olap-filter-form" data-olap-filter-form><label>FROM<input type="date" name="from" value="${from}" required /></label><label>TO<input type="date" name="to" value="${to}" required /></label><label>GROUP BY<select name="groupBy"><option value="month" selected>Month</option><option value="day">Day</option><option value="category">Category</option><option value="product">Product</option><option value="seller">Seller</option><option value="status">Order status</option></select></label><button type="submit" class="workspace-primary">RUN ANALYSIS <span>↗</span></button></form><p class="olap-refresh-status" data-olap-refresh-status role="status" aria-live="polite">Open this panel to run the first Owner-only data refresh.</p><div class="olap-metrics" data-olap-metrics><p class="empty-table">OLAP metrics will appear after refresh.</p></div><div class="table-scroll olap-table-scroll"><table><thead><tr><th data-olap-group-heading>GROUP</th><th>ORDERS</th><th>CANCELLED</th><th>UNITS</th><th>GROSS ITEM VALUE</th></tr></thead><tbody data-olap-rows><tr><td colspan="5" class="empty-table">No analytics data loaded yet.</td></tr></tbody></table></div><div class="panel-footnote">GROSS MERCHANDISE VALUE EXCLUDES CANCELLED ORDERS AND DELIVERY FEES · COD IS DUE ON DELIVERY, NOT PAID ONLINE</div></section>`;
+    return `<section class="dashboard-panel table-panel module-panel olap-module" id="analytics"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">OWNER / SALES DATA MART</div><h2>OLAP ANALYTICS</h2></div><div class="olap-actions"><button class="panel-link" type="button" data-action="refresh-olap">REFRESH DATA ↻</button><button class="panel-link" type="button" data-action="download-olap-report" disabled>DOWNLOAD CSV ↗</button></div></div><p class="olap-explainer">Explore order-line data by date, product, category, Seller or order status. This report reads current saved transactions and follows the selected Live or Demo view.</p><form class="olap-filter-form" data-olap-filter-form><label>FROM<input type="date" name="from" value="${from}" required /></label><label>TO<input type="date" name="to" value="${to}" required /></label><label>GROUP BY<select name="groupBy"><option value="month" selected>Month</option><option value="day">Day</option><option value="category">Category</option><option value="product">Product</option><option value="seller">Seller</option><option value="status">Order status</option></select></label><button type="submit" class="workspace-primary">RUN ANALYSIS <span>↗</span></button></form><p class="olap-refresh-status" data-olap-refresh-status role="status" aria-live="polite">Open this panel to load current transaction totals.</p><div class="olap-metrics" data-olap-metrics><p class="empty-table">OLAP metrics will appear after refresh.</p></div><div class="table-scroll olap-table-scroll"><table><thead><tr><th data-olap-group-heading>GROUP</th><th>ORDERS</th><th>CANCELLED</th><th>UNITS</th><th>GROSS ITEM VALUE</th></tr></thead><tbody data-olap-rows><tr><td colspan="5" class="empty-table">No analytics data loaded yet.</td></tr></tbody></table></div><div class="panel-footnote">GROSS MERCHANDISE VALUE EXCLUDES CANCELLED ORDERS AND DELIVERY FEES · COD IS DUE ON DELIVERY, NOT PAID ONLINE</div></section>`;
   }
   function staffPanel(data) {
     const rows = data.staff.length ? data.staff.map((item) => `<tr><td><strong>${esc(item.name)}</strong></td><td>${esc(item.email)}</td><td>${esc(item.accountType)}</td><td><span class="status-pill ${item.active ? "status-done" : "status-new"}">${item.active ? "ACTIVE" : "DISABLED"}</span></td><td>${item.accountType === "seller" ? `<button class="table-action" type="button" data-action="reset-staff-password" data-id="${item.id}">RESET PASSWORD</button><button class="table-action" type="button" data-action="toggle-staff" data-id="${item.id}" data-active="${item.active}">${item.active ? "DISABLE" : "ENABLE"}</button>` : "—"}</td></tr>`).join("") : `<tr><td class="empty-table" colspan="5">No staff accounts.</td></tr>`;
@@ -426,21 +446,22 @@
     root.dataset.workspaceName = data.user.name;
     const nav = isOwner ? [["overview","Dashboard","▥"],["inventory","Inventory","⬡"],["orders","Orders","▤"],["customers","Customers","♙"],["staff","Staff","♧"],["stock-records","Stock Records","▧"],["inquiries","Inquiries","▱"],["activity","Activity Logs","☷"],["analytics","OLAP Analytics","◫"],["reports","Reports","⌁"]] : [["overview","Dashboard","▥"],["inventory","Inventory","⬡"],["orders","Orders","▤"],["customers","Customers","♙"],["stock-records","Stock Records","▧"],["inquiries","Inquiries","▱"],["reports","Reports","⌁"]];
     const metric = data.metrics;
+    const isDemo = data.transactionScope === "demo";
     const low = data.lowStock;
     const navLinks = nav.map(([id,label,mark],index) => `<a class="workspace-nav-link ${index===0?"active":""}" href="#${id}" data-workspace-nav="${id}" data-workspace-label="${label}" ${index===0?'aria-current="page"':""}>${icon(mark)}<span>${label}</span></a>`).join("");
     const topProducts = data.topProducts.length ? data.topProducts.map((item,index) => `<div class="stock-alert"><span class="alert-number">${String(index+1).padStart(2,"0")}</span><div><strong>${esc(item.name)}</strong><small>${item.unitsOrdered} units ordered</small></div></div>`).join("") : `<p class="empty-table">Top products appear after the first orders.</p>`;
     const lowStockRows = low.length ? low.slice(0,8).map((item) => `<div class="inventory-item"><img src="${esc(item.image)}" alt=""/><div><strong>${esc(item.name)}</strong><small>${esc(item.sku)} · ${item.stock} units left</small></div><span class="inventory-level"><i style="width:${Math.max(12,Math.min(100,item.stock*6))}%"></i></span></div>`).join("") : `<p class="empty-table">All active products are above the low-stock threshold.</p>`;
     const ownerModules = isOwner ? `${sellerPanel(data.sellers)}${staffPanel(data)}${activityPanel(data.activity)}${analyticsPanel()}` : "";
     return `<div class="workspace-layout"><aside class="workspace-sidebar">${logo()}<div class="workspace-role-label">${isOwner?"ADMIN PORTAL":"SELLER PORTAL"}<span class="preview-tag">LIVE</span></div><div class="workspace-nav-label">${isOwner?"ADMIN TOOLS":"SELLER TOOLS"}</div><nav class="workspace-nav" aria-label="${isOwner?"Admin":"Seller"} navigation">${navLinks}</nav><div class="sidebar-spacer"></div><div class="workspace-help"><span>J</span><div><strong>${esc(data.user.name)}</strong><small>${esc(data.user.email)}</small></div><b>↗</b></div><button class="sidebar-store-link" type="button" data-action="logout">← SIGN OUT</button></aside>
-      <div class="workspace-main"><header class="workspace-topbar"><div class="workspace-crumb"><span>JACOH /</span> ${isOwner?"ADMIN PORTAL":"SELLER PORTAL"}</div><div class="workspace-top-actions"><span class="sample-data-label"><i></i> LIVE ACCOUNT · DATABASE SYNCED</span><button class="workspace-account-link" type="button" data-action="change-password">PASSWORD</button><button class="workspace-avatar" type="button" data-action="logout" aria-label="Sign out">${esc(data.user.name.split(/\s+/).map((x)=>x[0]).join("").slice(0,2).toUpperCase())}</button></div></header>
-      <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"SELLER"}</div><h1>DASHBOARD</h1><p>${isOwner?"Your store activity at a glance.":`${esc(data.user.name)} · your seller workspace.`}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>
-      <section class="metric-grid" aria-label="Live business metrics">${statCard("ORDER VALUE",money(metric.grossSales),"Cash due on delivery","₱")}${statCard("ORDERS",metric.orders,"Store orders","↗")}${statCard("CUSTOMERS",metric.customers,"Customers with orders","♙")}${statCard("INQUIRIES",metric.inquiries,"Awaiting resolution","!")}</section>
-      <div class="dashboard-grid dashboard-grid-main"><section class="dashboard-panel sales-panel" id="reports"><div class="panel-heading"><div><div class="eyebrow">ORDER VALUE OVERVIEW</div><h2>COD performance</h2></div><button type="button" class="panel-link" data-action="download-report">DOWNLOAD CSV ↗</button></div><div class="sales-total"><strong>${money(metric.grossSales)}</strong></div>${chartMarkup(data.dailyRevenue)}<div class="chart-foot"><span>LAST 30 DAYS AVAILABLE IN CSV</span><span>ORDER VALUE · NOT PAYMENT RECEIVED</span><span>PHP</span></div></section><section class="dashboard-panel quick-panel"><div class="panel-heading"><div><div class="eyebrow">TOP ORDERED PRODUCTS</div><h2>By order quantity</h2></div><a href="#orders" class="panel-link">VIEW ORDERS ↗</a></div>${topProducts}</section></div>
+      <div class="workspace-main"><header class="workspace-topbar"><div class="workspace-crumb"><span>JACOH /</span> ${isOwner?"ADMIN PORTAL":"SELLER PORTAL"}</div><div class="workspace-top-actions"><span class="sample-data-label"><i></i> LIVE DATABASE CONNECTION</span><button class="workspace-account-link" type="button" data-action="change-password">PASSWORD</button><button class="workspace-avatar" type="button" data-action="logout" aria-label="Sign out">${esc(data.user.name.split(/\s+/).map((x)=>x[0]).join("").slice(0,2).toUpperCase())}</button></div></header>
+      <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"SELLER"}</div><h1>DASHBOARD</h1><p>${isOwner?"Your store activity at a glance.":`${esc(data.user.name)} · your seller workspace.`}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div class="transaction-sync-tools"><label>TRANSACTIONS <select data-transaction-scope aria-label="Choose live or demo transactions"><option value="live"${isDemo ? "" : " selected"}>Live &amp; cash on delivery</option><option value="demo"${isDemo ? " selected" : ""}>Demo / test payments</option></select></label><button class="panel-link" type="button" data-action="refresh-dashboard">REFRESH ↻</button><span data-sync-status role="status">Updated ${esc(dateTime(data.generatedAt))} · auto refresh every 15 seconds</span><p>${isDemo ? "DEMO DATA — simulated payments only. No real money collected." : "LIVE DATA — confirmed online payments and cash-on-delivery orders. Test payments are shown in the Demo view."}</p></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>
+      <section class="metric-grid" aria-label="Live business metrics">${statCard(isDemo ? "DEMO ORDER VALUE" : "ORDER VALUE",money(metric.grossSales),isDemo ? "Simulated payments · not revenue" : "Confirmed online payments / COD due","₱")}${statCard("ORDERS",metric.orders,isDemo ? "Confirmed demo orders" : "Confirmed online / COD orders","↗")}${statCard("CUSTOMERS",metric.customers,"Customers with orders","♙")}${statCard("INQUIRIES",metric.inquiries,"Awaiting resolution","!")}</section>
+      <div class="dashboard-grid dashboard-grid-main"><section class="dashboard-panel sales-panel" id="reports"><div class="panel-heading"><div><div class="eyebrow">ORDER VALUE OVERVIEW</div><h2>${isDemo ? "Demo transactions" : "Online &amp; COD performance"}</h2></div><button type="button" class="panel-link" data-action="download-report">DOWNLOAD CSV ↗</button></div><div class="sales-total"><strong>${money(metric.grossSales)}</strong></div>${chartMarkup(data.dailyRevenue)}<div class="chart-foot"><span>LAST 30 DAYS AVAILABLE IN CSV</span><span>${isDemo ? "DEMO VALUE · NO REAL PAYMENT" : "ONLINE PAID / COD DUE"}</span><span>PHP</span></div></section><section class="dashboard-panel quick-panel"><div class="panel-heading"><div><div class="eyebrow">TOP ORDERED PRODUCTS</div><h2>By order quantity</h2></div><a href="#orders" class="panel-link">VIEW ORDERS ↗</a></div>${topProducts}</section></div>
       <section class="dashboard-panel table-panel" id="orders"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">${isOwner?"ADMIN / STORE ACTIVITY":"SELLER / STORE ACTIVITY"}</div><h2>RECENT ORDERS</h2></div><div class="table-tools"><input type="search" data-dashboard-search placeholder="Search orders" aria-label="Search orders" /></div></div><div class="order-filters" role="group" aria-label="Filter orders"><button class="active" type="button" data-order-filter="all">ALL</button><button type="button" data-order-filter="to_pack">TO PACK</button><button type="button" data-order-filter="processing">PROCESSING</button><button type="button" data-order-filter="completed">COMPLETED</button></div><div class="table-scroll"><table><thead><tr><th>ORDER</th><th>PIECE</th><th>CUSTOMER</th><th>TOTAL</th><th>STATUS</th><th>UPDATE</th></tr></thead><tbody>${orderRows(data.orders)}</tbody></table></div><div class="panel-footnote">ORDERS AND INVENTORY UPDATE LIVE</div></section>
       <div class="dashboard-grid dashboard-grid-secondary"><section class="dashboard-panel table-panel active-products-panel" id="products"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">ACTIVE LISTINGS</div><h2>PRODUCTS</h2></div><button class="panel-link" type="button" data-action="add-product">ADD PRODUCT ↗</button></div><div class="table-scroll"><table><thead><tr><th>PIECE</th><th>PRICE</th><th>ON HAND</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${productRows(data.products)}</tbody></table></div><div class="panel-footnote">PRODUCT RECORDS AND STOCK ARE SAVED IN THE DATABASE</div></section></div>
       ${isOwner?`<section class="dashboard-panel table-panel owner-inventory" id="inventory"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">NETWORK-WIDE STOCK</div><h2>INVENTORY WATCH</h2></div><button class="panel-link" type="button" data-action="restock-pick">RECEIVE STOCK ↗</button></div><div class="inventory-list">${lowStockRows}</div></section>`:""}
       <section class="dashboard-panel table-panel module-panel" id="archived-products"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">INVENTORY / ARCHIVE</div><h2>ARCHIVED PRODUCTS</h2></div></div><div class="table-scroll"><table><thead><tr><th>PIECE</th><th>PRICE</th><th>ON HAND</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${archivedProductRows(data.archivedProducts || [])}</tbody></table></div><div class="panel-footnote">RESTORING A PRODUCT MAKES IT ACTIVE IN THE STOREFRONT AGAIN.</div></section>
-      ${customersPanel(data.customers, isOwner ? (data.customerAccounts || []) : null)}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}${ownerModules}
+      ${customersPanel(data.customers, isOwner ? (data.customerAccounts || []) : null, data.transactionScope)}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}${ownerModules}
       <footer class="workspace-footer"><span>JACOH / OPERATIONS</span><span>LIVE DATABASE · ${esc(data.user.accountType.toUpperCase())} ACCOUNT</span><a href="/">BACK TO SHOP ↑</a></footer></main></div></div>`;
   }
 
@@ -470,7 +491,8 @@
       const session = await api.request("/api/auth/me");
       const expected = pathname === "/owner" ? "owner" : "seller";
       if (session.user.accountType !== expected) { window.location.replace(session.user.accountType === "owner" ? "/owner" : session.user.accountType === "seller" ? "/seller" : "/"); return; }
-      const data = await api.request("/api/dashboard");
+      const data = await api.request(dashboardPath());
+      transactionScope = data.transactionScope;
       dashboardData = data;
       root.innerHTML = dashboard(data);
       selectWorkspacePanel(location.hash.slice(1) || "overview");
@@ -520,11 +542,67 @@
     } catch (error) { form.elements.password.value = ""; notify(error.message); submit.disabled = false; }
   });
 
-  async function refreshDashboard(message, selectedPanel) {
-    const currentPanel = selectedPanel || root.querySelector(".workspace-nav-link.active")?.dataset.workspaceNav || "overview";
-    const data = await api.request("/api/dashboard"); dashboardData = data; root.innerHTML = dashboard(data);
-    selectWorkspacePanel(currentPanel);
-    if (message) notify(message, "workspace-message");
+  function applyWorkspaceFilters() {
+    const term = (root.querySelector("[data-dashboard-search]")?.value || "").trim().toLowerCase();
+    const status = root.querySelector("[data-order-filter].active")?.dataset.orderFilter || "all";
+    root.querySelectorAll("[data-order-row]").forEach((row) => {
+      row.hidden = (status !== "all" && row.dataset.status !== status) || !row.dataset.searchRow.toLowerCase().includes(term);
+    });
+    const accountTerm = (root.querySelector("[data-customer-account-search]")?.value || "").trim().toLowerCase();
+    const accounts = [...root.querySelectorAll("[data-customer-account-row]")];
+    accounts.forEach((row) => { row.hidden = !row.dataset.searchRow.toLowerCase().includes(accountTerm); });
+    const empty = root.querySelector("[data-customer-search-empty]");
+    if (empty) empty.hidden = !accounts.length || accounts.some((row) => !row.hidden);
+  }
+
+  async function refreshDashboard(message, selectedPanel, { background = false } = {}) {
+    if (!dashboardData) return;
+    const openForm = root.querySelector("#workspace-form-slot");
+    if (background && (document.hidden || dashboardRequests || (openForm && !openForm.hidden) || root.querySelector("input:focus,select:focus,textarea:focus"))) return;
+    const version = ++dashboardSequence;
+    const currentPanel = selectedPanel || root.dataset.activeWorkspacePanel || "overview";
+    const state = {
+      search: root.querySelector("[data-dashboard-search]")?.value || "",
+      accountSearch: root.querySelector("[data-customer-account-search]")?.value || "",
+      filter: root.querySelector("[data-order-filter].active")?.dataset.orderFilter || "all",
+      olap: [...(root.querySelector("[data-olap-filter-form]")?.elements || [])].filter((field) => field.name).map((field) => [field.name, field.value]),
+      scroll: root.querySelector(".workspace-main")?.scrollTop || 0,
+      windowScroll: window.scrollY,
+      tables: [...root.querySelectorAll(".table-scroll")].map((table) => table.scrollLeft)
+    };
+    dashboardRequests++;
+    try {
+      const data = await api.request(dashboardPath());
+      if (version !== dashboardSequence) return;
+      transactionScope = data.transactionScope;
+      dashboardData = data;
+      ++olapSequence;
+      olapData = null;
+      root.innerHTML = dashboard(data);
+      root.dataset.olapInitialized = "false";
+      for (const [name, value] of state.olap) {
+        const field = root.querySelector("[data-olap-filter-form]")?.elements.namedItem(name);
+        if (field) field.value = value;
+      }
+      const search = root.querySelector("[data-dashboard-search]");
+      if (search) search.value = state.search;
+      const accountSearch = root.querySelector("[data-customer-account-search]");
+      if (accountSearch) accountSearch.value = state.accountSearch;
+      root.querySelectorAll("[data-order-filter]").forEach((button) => { button.classList.toggle("active", button.dataset.orderFilter === state.filter); });
+      selectWorkspacePanel(currentPanel, false, true);
+      applyWorkspaceFilters();
+      const main = root.querySelector(".workspace-main");
+      if (main) main.scrollTop = state.scroll;
+      window.scrollTo(0, state.windowScroll);
+      root.querySelectorAll(".table-scroll").forEach((table, index) => { table.scrollLeft = state.tables[index] || 0; });
+      if (message) notify(message, "workspace-message");
+    } catch (error) {
+      if (version !== dashboardSequence) return;
+      if (error.status === 401) { window.location.replace("/sign-in"); return; }
+      const sync = root.querySelector("[data-sync-status]");
+      if (sync) sync.textContent = "Refresh failed. Retrying automatically.";
+      if (!background) throw error;
+    } finally { dashboardRequests--; }
   }
 
   root.addEventListener("submit", async (event) => {
@@ -589,6 +667,7 @@
     const action = button.dataset.action;
     try {
       if (action === "logout") { await api.request("/api/auth/logout", { method: "POST", body: "{}" }); window.location.assign("/"); return; }
+      if (action === "refresh-dashboard") { await refreshDashboard("Transaction data refreshed."); return; }
       if (action === "jump-orders") { selectWorkspacePanel("orders", true); return; }
       if (action === "close-form") { closeWorkspaceForm(); return; }
       if (action === "copy-credentials") {
@@ -596,7 +675,7 @@
         if (!navigator.clipboard?.writeText) return notify("Clipboard access is unavailable. Copy the details from this one-time card.", "workspace-message");
         await navigator.clipboard.writeText(text); notify("One-time account details copied.", "workspace-message"); return;
       }
-      if (action === "download-report") { downloadReport(); return; }
+      if (action === "download-report") { await refreshDashboard(); downloadReport(); return; }
       if (action === "refresh-olap") { await loadOlap(true); return; }
       if (action === "download-olap-report") { downloadOlapReport(); return; }
       if (action === "restock-pick" || action === "restock") { openStockForm(button.dataset.id || ""); return; }
@@ -633,6 +712,21 @@
   });
 
   root.addEventListener("change", async (event) => {
+    const scope = event.target.closest("[data-transaction-scope]");
+    if (scope) {
+      const previous = transactionScope;
+      transactionScope = scope.value;
+      try {
+        await refreshDashboard("Showing " + (scope.value === "demo" ? "demo transactions." : "live and cash-on-delivery transactions."));
+        try { localStorage.setItem("jacoh-transaction-scope", transactionScope); } catch { /* Session preference still works. */ }
+      } catch (error) {
+        transactionScope = previous;
+        const current = root.querySelector("[data-transaction-scope]");
+        if (current) current.value = previous;
+        notify(error.message, "workspace-message");
+      }
+      return;
+    }
     const suspensionType = event.target.closest('[name="suspensionType"]');
     if (suspensionType) {
       const durationField = root.querySelector("[data-suspension-duration]");
@@ -654,7 +748,7 @@
     const filter = event.target.closest("[data-order-filter]");
     if (filter) {
       root.querySelectorAll("[data-order-filter]").forEach((item) => item.classList.toggle("active", item === filter));
-      root.querySelectorAll("[data-order-row]").forEach((row) => { row.hidden = filter.dataset.orderFilter !== "all" && row.dataset.status !== filter.dataset.orderFilter; });
+      applyWorkspaceFilters();
     }
     const navLink = event.target.closest("[data-workspace-nav]");
     const panelLink = event.target.closest('a[href^="#"]');
@@ -664,16 +758,12 @@
     }
   });
   root.addEventListener("input", (event) => {
-    const accountSearch = event.target.closest("[data-customer-account-search]");
-    if (accountSearch) {
-      const term = accountSearch.value.trim().toLocaleLowerCase();
-      const rows = [...root.querySelectorAll("[data-customer-account-row]")];
-      rows.forEach((row) => { row.hidden = !row.dataset.searchRow.toLocaleLowerCase().includes(term); });
-      const empty = root.querySelector("[data-customer-search-empty]");
-      if (empty) empty.hidden = rows.length === 0 || rows.some((row) => !row.hidden);
-    }
-    if (!event.target.matches("[data-dashboard-search]")) return;
-    const term = event.target.value.trim().toLowerCase(); event.target.closest("#orders")?.querySelectorAll("[data-search-row]").forEach((row) => { row.hidden = !row.dataset.searchRow.toLowerCase().includes(term); });
+    if (event.target.matches("[data-dashboard-search],[data-customer-account-search]")) applyWorkspaceFilters();
+  });
+  setInterval(() => { void refreshDashboard(null, null, { background: true }); }, 15000);
+  window.addEventListener("focus", () => { void refreshDashboard(null, null, { background: true }); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void refreshDashboard(null, null, { background: true });
   });
   window.addEventListener("popstate", route);
   route();
