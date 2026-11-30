@@ -656,20 +656,25 @@ function showOrderSuccess(receipt, returnState = "") {
   const success = document.getElementById("order-success");
   const address = [receipt.delivery.address, receipt.delivery.city, receipt.delivery.postalCode].filter(Boolean).join(", ");
   const isPaymongo = receipt.paymentMethod === "paymongo";
+  const testPayment = isPaymongo && receipt.paymentTestMode;
   const paid = isPaymongo && receipt.paymentStatus === "paid";
   const pending = isPaymongo && receipt.paymentStatus === "pending";
   const expired = isPaymongo && receipt.paymentStatus === "expired";
   const orderStatus = ({ awaiting_payment: "AWAITING PAYMENT", to_pack: "RECEIVED", processing: "PROCESSING", ready_to_ship: "READY TO SHIP", out_for_delivery: "OUT FOR DELIVERY", completed: "COMPLETED", cancelled: "CANCELLED" })[receipt.status] || "RECEIVED";
-  const confirmationLabel = pending ? "PAYMENT PENDING" : paid ? "PAYMENT CONFIRMED" : expired ? "PAYMENT EXPIRED" : "ORDER CONFIRMED";
+  const confirmationLabel = testPayment ? "DEMO ORDER / NO MONEY CHARGED" : pending ? "PAYMENT PENDING" : paid ? "PAYMENT CONFIRMED" : expired ? "PAYMENT EXPIRED" : "ORDER CONFIRMED";
   const headline = pending ? "WE'RE<br /><em>CHECKING.</em>" : expired ? "CHECKOUT<br /><em>EXPIRED.</em>" : "YOU'RE<br /><em>LOCKED IN.</em>";
-  const confirmationCopy = pending
+  const confirmationCopy = testPayment
+    ? "This is a test payment on the live website. No real payment was collected. Do not treat this demo order as proof of payment."
+    : pending
     ? (returnState === "cancelled" ? "Checkout was not completed. You can continue payment from your account." : "PayMongo is confirming your payment. Your order will move to fulfillment after confirmation.")
     : expired ? "This checkout session expired. Return to the store to place a new order."
       : "Your order is saved and queued for fulfillment.";
-  const paymentLabel = isPaymongo ? (paid ? "PAID ONLINE" : expired ? "PAYMENT EXPIRED" : "ONLINE PAYMENT") : "CASH ON DELIVERY";
-  const paymentCopy = isPaymongo ? (paid ? "Confirmed by PayMongo" : expired ? "Checkout session expired" : "Not confirmed yet") : "Due to the courier upon delivery";
+  const paymentLabel = testPayment ? (paid ? "TEST PAYMENT CONFIRMED" : "TEST PAYMENT") : isPaymongo ? (paid ? "PAID ONLINE" : expired ? "PAYMENT EXPIRED" : "ONLINE PAYMENT") : "CASH ON DELIVERY";
+  const paymentCopy = testPayment ? "PayMongo Test mode — no money charged" : isPaymongo ? (paid ? "Confirmed by PayMongo" : expired ? "Checkout session expired" : "Not confirmed yet") : "Due to the courier upon delivery";
   const totalLabel = isPaymongo ? "TOTAL" : "TOTAL DUE ON DELIVERY";
-  const legalCopy = isPaymongo
+  const legalCopy = testPayment
+    ? "DEMO RECEIPT ONLY — NO REAL PAYMENT COLLECTED. Test orders must not be shipped as paid orders."
+    : isPaymongo
     ? (paid ? "PayMongo confirmed this payment. Keep this receipt for your records." : "This order is reserved while payment is pending. Visit My Account to continue checkout.")
     : "ORDER RECEIPT / CONFIRMATION ONLY — THIS IS NOT PROOF OF PAYMENT. Payment is due to the courier when your order is delivered.";
   const items = receipt.items.map((item) => `<tr><td data-label="PIECE"><strong>${escapeHTML(item.name)}</strong><small>${escapeHTML(item.sku)} · ${escapeHTML(item.color)} / ${escapeHTML(item.size)}</small></td><td data-label="QTY">${Number(item.quantity)}</td><td data-label="UNIT PRICE">${formatMoney(item.unitPrice)}</td><td data-label="AMOUNT"><strong>${formatMoney(item.lineTotal)}</strong></td></tr>`).join("");
@@ -833,8 +838,12 @@ async function loadOnlinePaymentOptions() {
   try {
     const options = await window.JacohAPI.request("/api/payments/options");
     choice.hidden = !options.enabled;
+    const label = choice.querySelector("strong");
+    if (label) label.textContent = options.testMode ? "TEST ONLINE PAYMENT" : "ONLINE PAYMENT";
     const availableMethods = (options.methods || []).map((method) => options.labels?.[method] || method).join(" · ");
-    methods.textContent = availableMethods ? "Pay securely with " + availableMethods : "Secure checkout";
+    methods.textContent = options.testMode
+      ? "DEMO ONLY — no money charged. " + availableMethods
+      : availableMethods ? "Pay securely with " + availableMethods : "Secure checkout";
   } catch {
     choice.hidden = true;
   }

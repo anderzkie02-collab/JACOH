@@ -20,11 +20,19 @@ function paymentMethods() {
   return Array.from(new Set(configured.length ? configured : ["qrph"]));
 }
 
-function paymentConfiguration() {
+function configuredKey() {
   const secretKey = String(process.env.PAYMONGO_SECRET_KEY || "").trim();
-  const validKey = /^sk_(test|live)_/.test(secretKey);
+  const mode = String(process.env.PAYMONGO_MODE || "test").trim().toLowerCase();
+  const valid = (mode === "test" || mode === "live") && secretKey.startsWith("sk_" + mode + "_");
+  return { secretKey, mode, valid };
+}
+
+function paymentConfiguration() {
+  const { mode, valid } = configuredKey();
   return {
-    enabled: validKey && Boolean(String(process.env.PAYMONGO_WEBHOOK_SECRET || "").trim()) && Boolean(String(process.env.CRON_SECRET || "").trim()),
+    mode,
+    testMode: mode === "test",
+    enabled: valid && Boolean(String(process.env.PAYMONGO_WEBHOOK_SECRET || "").trim()) && Boolean(String(process.env.CRON_SECRET || "").trim()),
     methods: paymentMethods(),
     labels: methodLabels
   };
@@ -39,8 +47,8 @@ function appOrigin() {
 }
 
 async function paymongoRequest(path, options = {}) {
-  const secretKey = String(process.env.PAYMONGO_SECRET_KEY || "").trim();
-  if (!/^sk_(test|live)_/.test(secretKey)) {
+  const { secretKey, valid } = configuredKey();
+  if (!valid) {
     throw Object.assign(new Error("PayMongo is not configured."), { statusCode: 503 });
   }
   let response;
@@ -110,7 +118,7 @@ async function createCheckoutSession({ orderId, clientReference, items, shipping
             send_email_receipt: true,
             show_line_items: true,
             billing: { name, email },
-            metadata: { jacoh_order_id: orderId, jacoh_customer_id: String(customerId) }
+            metadata: { jacoh_order_id: orderId, jacoh_customer_id: String(customerId), jacoh_payment_mode: configuredKey().mode }
           }
         }
       }
@@ -132,8 +140,8 @@ async function createCheckoutSession({ orderId, clientReference, items, shipping
 
 function parsePaymongoWebhook(rawBody, signatureHeader) {
   const signingSecret = String(process.env.PAYMONGO_WEBHOOK_SECRET || "").trim();
-  const secretKey = String(process.env.PAYMONGO_SECRET_KEY || "").trim();
-  if (!signingSecret || !/^sk_(test|live)_/.test(secretKey) || !signatureHeader) return null;
+  const { secretKey, valid } = configuredKey();
+  if (!signingSecret || !valid || !signatureHeader) return null;
 
   let payload;
   try { payload = JSON.parse(rawBody.toString("utf8")); }

@@ -216,9 +216,9 @@ async function dashboard(pool, user) {
   const sellerParam = ownerAccess ? [] : [user.id];
   const salesScope = ownerAccess ? "" : " AND EXISTS (SELECT 1 FROM order_items x WHERE x.order_id=o.id AND x.seller_id=?)";
   const [metricRows] = ownerAccess
-    ? await pool.execute("SELECT COALESCE(SUM(o.total),0) gross_sales,COUNT(*) orders FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery')")
-    : await pool.execute("SELECT COALESCE(SUM(i.unit_price*i.quantity),0) gross_sales,COUNT(DISTINCT o.id) orders FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND i.seller_id=?", sellerParam);
-  const [customerRows] = await pool.execute(`SELECT COUNT(DISTINCT o.customer_id) customers FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery')${salesScope}`, sellerParam);
+    ? await pool.execute("SELECT COALESCE(SUM(o.total),0) gross_sales,COUNT(*) orders FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%'")
+    : await pool.execute("SELECT COALESCE(SUM(i.unit_price*i.quantity),0) gross_sales,COUNT(DISTINCT o.id) orders FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' AND i.seller_id=?", sellerParam);
+  const [customerRows] = await pool.execute(`SELECT COUNT(DISTINCT o.customer_id) customers FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%'${salesScope}`, sellerParam);
   const [inquiryRows] = await pool.execute(`SELECT COUNT(*) inquiries FROM inquiries WHERE status<>'resolved'${ownerAccess ? "" : " AND seller_id=?"}`, ownerAccess ? [] : [user.id]);
   const [products] = await pool.execute(
     `SELECT p.id,p.seller_id sellerId,p.sku,p.name,p.description,p.category,p.color,p.price,p.image,p.sizes,p.colors,p.stock,p.active
@@ -233,10 +233,10 @@ async function dashboard(pool, user) {
   const orders = await scopedOrderRows(pool, user, 100);
   const [customers] = await pool.execute(ownerAccess
     ? `SELECT c.id,c.full_name name,c.email,c.phone,COUNT(DISTINCT o.id) orderCount,COALESCE(SUM(o.total),0) lifetimeSpend,MAX(o.created_at) lastOrder
-       FROM customers c JOIN orders o ON o.customer_id=c.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`
+       FROM customers c JOIN orders o ON o.customer_id=c.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`
     : `SELECT c.id,c.full_name name,c.email,c.phone,COUNT(DISTINCT o.id) orderCount,COALESCE(SUM(ci.unit_price*ci.quantity),0) lifetimeSpend,MAX(o.created_at) lastOrder
        FROM customers c JOIN orders o ON o.customer_id=c.id JOIN order_items ci ON ci.order_id=o.id AND ci.seller_id=?
-       WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`, sellerParam);
+       WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`, sellerParam);
   const [movements] = await pool.execute(
     `SELECT m.id,m.product_id productId,p.name productName,p.sku,m.movement_type movementType,m.quantity_delta quantityDelta,m.reference_id referenceId,m.created_at createdAt
      FROM stock_movements m JOIN products p ON p.id=m.product_id ORDER BY m.created_at DESC LIMIT 100`
@@ -244,12 +244,12 @@ async function dashboard(pool, user) {
   const [inquiries] = await pool.execute(`SELECT id,customer_name name,customer_email email,subject,message,status,response,created_at createdAt FROM inquiries WHERE 1=1${ownerAccess ? "" : " AND seller_id=?"} ORDER BY created_at DESC LIMIT 100`, ownerAccess ? [] : [user.id]);
   const [topProducts] = await pool.execute(
     `SELECT i.product_id productId,i.item_name name,SUM(i.quantity) unitsOrdered FROM order_items i JOIN orders o ON o.id=i.order_id
-     WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery')${ownerAccess ? "" : " AND i.seller_id=?"}
+     WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%'${ownerAccess ? "" : " AND i.seller_id=?"}
      GROUP BY i.product_id,i.item_name ORDER BY unitsOrdered DESC LIMIT 5`, ownerAccess ? [] : [user.id]
   );
   const [dailyRevenue] = await pool.execute(ownerAccess
-    ? `SELECT DATE(o.created_at) AS day,SUM(o.total) revenue FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.created_at>=(CURRENT_DATE-29) GROUP BY DATE(o.created_at) ORDER BY day`
-    : `SELECT DATE(o.created_at) AS day,SUM(i.unit_price*i.quantity) revenue FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.created_at>=(CURRENT_DATE-29) AND i.seller_id=? GROUP BY DATE(o.created_at) ORDER BY day`, sellerParam);
+    ? `SELECT DATE(o.created_at) AS day,SUM(o.total) revenue FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' AND o.created_at>=(CURRENT_DATE-29) GROUP BY DATE(o.created_at) ORDER BY day`
+    : `SELECT DATE(o.created_at) AS day,SUM(i.unit_price*i.quantity) revenue FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%' AND o.created_at>=(CURRENT_DATE-29) AND i.seller_id=? GROUP BY DATE(o.created_at) ORDER BY day`, sellerParam);
   let staff = []; let sellers = []; let customerAccounts = []; let activityRows = [];
   if (user.account_type === "owner") {
     const [users] = await pool.execute("SELECT id,email,full_name name,account_type accountType,active,created_at createdAt FROM users WHERE account_type IN ('owner','seller') ORDER BY account_type,email");
@@ -257,8 +257,8 @@ async function dashboard(pool, user) {
     const [sellerRows] = await pool.execute(
       `SELECT u.id,u.email,u.full_name name,u.active,
          (SELECT COUNT(*) FROM products p WHERE p.seller_id=u.id AND p.active=1) products,
-         (SELECT COUNT(DISTINCT oi.order_id) FROM order_items oi JOIN orders so ON so.id=oi.order_id WHERE oi.seller_id=u.id AND so.status<>'cancelled' AND so.payment_status IN ('paid','due_on_delivery') AND o.payment_status IN ('paid','due_on_delivery')) orders,
-         (SELECT COALESCE(SUM(oi.unit_price*oi.quantity),0) FROM order_items oi JOIN orders so ON so.id=oi.order_id WHERE oi.seller_id=u.id AND so.status<>'cancelled' AND so.payment_status IN ('paid','due_on_delivery') AND o.payment_status IN ('paid','due_on_delivery')) sales
+         (SELECT COUNT(DISTINCT oi.order_id) FROM order_items oi JOIN orders so ON so.id=oi.order_id WHERE oi.seller_id=u.id AND so.status<>'cancelled' AND so.payment_status IN ('paid','due_on_delivery') AND so.id NOT LIKE 'JH-TEST-%') orders,
+         (SELECT COALESCE(SUM(oi.unit_price*oi.quantity),0) FROM order_items oi JOIN orders so ON so.id=oi.order_id WHERE oi.seller_id=u.id AND so.status<>'cancelled' AND so.payment_status IN ('paid','due_on_delivery') AND so.id NOT LIKE 'JH-TEST-%') sales
        FROM users u WHERE u.account_type='seller' GROUP BY u.id ORDER BY u.created_at`
     );
     sellers = sellerRows.map((row) => ({ ...row, id: Number(row.id), active: Boolean(row.active), products: Number(row.products), orders: Number(row.orders), sales: Number(row.sales) }));
@@ -486,6 +486,7 @@ async function loadOrderReceipt(database, orderId) {
     orderId: order.id,
     status: order.status,
     paymentMethod: order.paymentMethod,
+    paymentTestMode: order.paymentMethod === "paymongo" && order.id.startsWith("JH-TEST-"),
     paymentStatus: order.paymentStatus,
     paidAt: order.paidAt || null,
     logisticsProvider: order.logisticsProvider || "",
@@ -531,7 +532,7 @@ async function refreshOlapData(pool, actorId) {
        JOIN olap_dim_date d ON d.calendar_date=DATE(o.created_at)
        JOIN olap_dim_product p ON p.source_product_id=oi.product_id
        JOIN olap_dim_seller s ON s.source_seller_id=oi.seller_id
-       WHERE o.payment_status IN ('paid','due_on_delivery')
+       WHERE o.payment_status IN ('paid','due_on_delivery') AND o.id NOT LIKE 'JH-TEST-%'
        ON CONFLICT (order_item_id) DO UPDATE SET order_id=EXCLUDED.order_id,date_key=EXCLUDED.date_key,product_key=EXCLUDED.product_key,seller_key=EXCLUDED.seller_key,
          order_status=EXCLUDED.order_status,payment_method=EXCLUDED.payment_method,ordered_at=EXCLUDED.ordered_at,
          quantity=EXCLUDED.quantity,unit_price=EXCLUDED.unit_price,line_value=EXCLUDED.line_value,source_updated_at=EXCLUDED.source_updated_at`
@@ -612,7 +613,7 @@ async function dispatchApi(request, response, url, pool) {
   const method = request.method;
   if (method === "GET" && route === "/api/payments/options") {
     const configuration = paymongo.paymentConfiguration();
-    return json(response, 200, { enabled: configuration.enabled, methods: configuration.methods, labels: configuration.labels });
+    return json(response, 200, { enabled: configuration.enabled, mode: configuration.mode, testMode: configuration.testMode, methods: configuration.methods, labels: configuration.labels });
   }
   if (method === "POST" && route === "/api/webhooks/paymongo") {
     const rawBody = await readBuffer(request, 1024 * 1024);
@@ -894,7 +895,8 @@ async function dispatchApi(request, response, url, pool) {
       );
       const [customer] = await connection.execute("SELECT id FROM customers WHERE email=? LIMIT 1", [address]);
       if (!customer[0]) throw Object.assign(new Error("Your customer account could not be linked to the order."), { statusCode: 409 });
-      const orderId = "JH-" + crypto.randomBytes(5).toString("hex").toUpperCase();
+      const testPayment = paymentMethod === "paymongo" && paymongo.paymentConfiguration().testMode;
+      const orderId = (testPayment ? "JH-TEST-" : "JH-") + crypto.randomBytes(5).toString("hex").toUpperCase();
       const onlinePayment = paymentMethod === "paymongo";
       await connection.execute(
         "INSERT INTO orders (id,customer_id,status,payment_method,payment_status,subtotal,delivery_fee,total,client_reference,request_hash,delivery_notes,logistics_provider) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -984,6 +986,7 @@ async function dispatchApi(request, response, url, pool) {
       const [orders] = await pool.execute("SELECT o.id,o.status,o.payment_method paymentMethod,o.payment_status paymentStatus,CASE WHEN o.payment_status='pending' THEN o.payment_checkout_url ELSE NULL END paymentCheckoutUrl,o.logistics_provider logisticsProvider,o.subtotal,o.delivery_fee deliveryFee,o.total,o.created_at createdAt,o.updated_at updatedAt FROM orders o JOIN customers c ON c.id=o.customer_id WHERE c.user_id=? ORDER BY o.created_at DESC LIMIT 50", [customer.id]);
       const [items] = await pool.execute("SELECT oi.order_id orderId,oi.product_id productId,oi.item_name itemName,oi.unit_price unitPrice,oi.quantity,oi.selected_size selectedSize,oi.selected_color selectedColor,p.image,r.rating reviewRating,r.comment reviewComment FROM order_items oi JOIN orders o ON o.id=oi.order_id JOIN customers c ON c.id=o.customer_id LEFT JOIN products p ON p.id=oi.product_id LEFT JOIN product_reviews r ON r.product_id=oi.product_id AND r.user_id=c.user_id WHERE c.user_id=? ORDER BY oi.id", [customer.id]);
       return json(response, 200, { logisticsOptions: logisticsProviders, orders: orders.map((order) => ({ ...order,
+        paymentTestMode: order.paymentMethod === "paymongo" && order.id.startsWith("JH-TEST-"),
         logisticsName: logisticsName(order.logisticsProvider),
         canChangeCourier: order.status === "to_pack",
         canCancel: CUSTOMER_CANCELLABLE.includes(order.status),

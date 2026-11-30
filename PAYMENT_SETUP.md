@@ -24,3 +24,11 @@ JACOH keeps its existing customer accounts, product catalog, inventory, and orde
 A PayMongo order reserves inventory when checkout starts. If it remains unpaid for 48 hours, the daily Vercel Cron job expires the hosted session and returns the reserved stock. The job runs at 18:00 UTC (02:00 Singapore time); depending on when the order was made, inventory can remain reserved for roughly 48–72 hours. Paid orders move into the existing fulfillment statuses. Cash on delivery remains available.
 
 PayMongo's webhook is the source of truth for payment. A customer returning to JACOH from the hosted page may briefly see “Payment pending” while the signed webhook is arriving. The account page offers a “Complete payment” link for pending sessions.
+
+## Demo payments on the production website
+
+Set `PAYMONGO_MODE=test`, a matching `sk_test_...` key, the test webhook signing secret, and Production `APP_URL=https://jacoh.vercel.app`. Configure the PayMongo test webhook URL as `https://jacoh.vercel.app/api/webhooks/paymongo` with event `checkout_session.payment.paid`. No Preview bypass is needed for the public production domain.
+
+Test mode is the default and rejects a live key. Real payments require explicitly setting `PAYMONGO_MODE=live` and matching live API and webhook credentials. Secrets stay server-side.
+
+Checkout and receipts label test payments. Test order IDs start with `JH-TEST-` so their mode persists after configuration changes. They are excluded from sales totals and OLAP sales imports. Test orders still reserve inventory and appear in the order list; do not ship them as paid purchases. Cancel them after demonstrations to release stock. The Production cron cleans up old unpaid checkouts.

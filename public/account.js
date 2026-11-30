@@ -25,12 +25,12 @@
   function orderCard(order) {
     const cancelled = order.status === "cancelled";
     const pendingPayment = order.paymentMethod === "paymongo" && order.paymentStatus === "pending";
-    const paymentLabel = order.paymentMethod === "cash_on_delivery"
+    const paymentLabel = order.paymentTestMode ? "DEMO PAYMENT — NO MONEY CHARGED" : order.paymentMethod === "cash_on_delivery"
       ? "CASH ON DELIVERY"
       : order.paymentStatus === "paid" ? "PAID ONLINE" : order.paymentStatus === "expired" ? "PAYMENT EXPIRED" : "PAYMENT PENDING";
     const current = steps.findIndex(([key]) => key === order.status);
     const tracker = pendingPayment
-      ? `<div class="acct-payment-pending">PAYMENT PENDING <small>Complete payment to send this order for fulfillment.</small></div>`
+      ? `<div class="acct-payment-pending">PAYMENT PENDING <small>${order.paymentTestMode ? "Demo checkout only. No real money will be collected." : "Complete payment to send this order for fulfillment."}</small></div>`
       : cancelled
         ? `<div class="acct-cancelled">ORDER CANCELLED</div>`
         : `<ol class="acct-track">${steps.map(([key, label], index) => `<li class="${index <= current ? "done" : ""}${index === current ? " now" : ""}"><i></i><span>${label}</span></li>`).join("")}</ol>`;
