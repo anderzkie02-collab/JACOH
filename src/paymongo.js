@@ -64,6 +64,7 @@ async function paymongoRequest(path, options = {}) {
       signal: AbortSignal.timeout(options.timeoutMs || 12000)
     });
   } catch {
+    console.error("PayMongo API connection failed", JSON.stringify({ mode: configuredKey().mode }));
     throw Object.assign(new Error("PayMongo could not be reached."), { statusCode: 503 });
   }
   const raw = await response.text();
@@ -76,6 +77,19 @@ async function paymongoRequest(path, options = {}) {
     const error = new Error("PayMongo request failed.");
     error.statusCode = response.status >= 500 ? 503 : 502;
     error.providerStatus = response.status;
+    // Log only machine-readable codes and field names, never keys, billing, or raw provider details.
+    const providerErrors = (Array.isArray(payload.errors) ? payload.errors : []).slice(0, 5).map((item) => ({
+      code: /^[a-z][a-z0-9_]{0,79}$/.test(String(item?.code || "")) ? item.code : "unknown",
+      field: /^[a-zA-Z0-9_./-]{1,160}$/.test(String(item?.source?.attribute || item?.source?.pointer || ""))
+        ? (item.source.attribute || item.source.pointer) : null
+    }));
+    console.error("PayMongo API rejected request", JSON.stringify({
+      status: response.status,
+      operation: path === "/v2/checkout_sessions" ? "create_checkout" : "manage_checkout",
+      mode: configuredKey().mode,
+      errors: providerErrors
+    }));
+    error.providerCode = providerErrors[0]?.code || "unknown";
     throw error;
   }
   return payload;
