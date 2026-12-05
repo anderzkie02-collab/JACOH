@@ -3,7 +3,7 @@
   let menuNumber = 0;
   function menu() {
     const id = "customer-menu-" + (++menuNumber);
-    return '<div class="customer-menu"><button type="button" class="icon-button account-button" data-account-toggle aria-label="Open account menu" aria-expanded="false" aria-controls="' + id + '"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"></circle><path d="M4.5 20c.8-3.3 3.5-5.2 7.5-5.2s6.7 1.9 7.5 5.2"></path></svg></button><nav id="' + id + '" class="customer-menu-links" aria-label="Customer account" hidden><a href="/account?tab=settings">My Account</a><a href="/customer-inquiries">Inquiries</a><a href="/account?tab=orders">My Orders</a></nav></div>';
+    return '<div class="customer-menu"><button type="button" class="icon-button account-button" data-account-toggle aria-label="Open account menu" aria-expanded="false" aria-controls="' + id + '"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"></circle><path d="M4.5 20c.8-3.3 3.5-5.2 7.5-5.2s6.7 1.9 7.5 5.2"></path></svg></button><nav id="' + id + '" class="customer-menu-links" aria-label="Customer account" hidden><a href="/account?tab=settings">My Account</a><a href="/customer-inquiries">Inquiries</a><a href="/account?tab=orders">My Orders</a><button type="button" data-account-signout>Sign Out</button></nav></div>';
   }
   function closeMenus(except) {
     document.querySelectorAll(".customer-menu").forEach(wrapper => {
@@ -13,6 +13,22 @@
     });
   }
   document.addEventListener("click", async event => {
+    const signout = event.target.closest("[data-account-signout]");
+    if (signout) {
+      event.preventDefault();
+      if (signout.disabled) return;
+      signout.disabled = true;
+      signout.textContent = "Signing out…";
+      try {
+        await window.JacohAPI.request("/api/auth/logout", { method: "POST", body: "{}" });
+        location.assign("/");
+      } catch {
+        signout.disabled = false;
+        signout.textContent = "Sign Out";
+        window.alert("Unable to sign out. Please try again.");
+      }
+      return;
+    }
     const button = event.target.closest("[data-account-toggle]");
     if (!button) { if (!event.target.closest(".customer-menu")) closeMenus(); return; }
     const wrapper = button.closest(".customer-menu"), links = wrapper.querySelector("nav");

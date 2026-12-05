@@ -125,3 +125,7 @@ body.customer-account-active > :not(#customer-account-page) { display: none !imp
 .address-status:empty { display: none; }
 [data-address-retry] { padding: 10px 14px; cursor: pointer; }
 @media (max-width: 600px) { .address-select-grid { grid-template-columns: 1fr; } .customer-menu-links { max-width: calc(100vw - 32px); } }
+
+.customer-menu-links button[data-account-signout] { display: block; width: 100%; padding: 13px 15px; margin-top: 4px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--ink); text-align: left; font: 600 13px/1.4 var(--body, sans-serif); letter-spacing: normal; cursor: pointer; }
+.customer-menu-links button[data-account-signout]:hover, .customer-menu-links button[data-account-signout]:focus-visible { background: var(--lime); outline-offset: 2px; }
+.customer-menu-links button[data-account-signout]:disabled { opacity: .6; cursor: wait; }
