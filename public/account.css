@@ -105,3 +105,23 @@ body.customer-account-active > :not(#customer-account-page) { display: none !imp
 .acct-payment-pending small { display: block; margin-top: 5px; color: #7e6b40; font-size: 11px; font-weight: 500; letter-spacing: .02em; }
 .acct-payment-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 18px 0; }
 .acct-payment-action small { color: var(--muted); font-size: 11px; }
+
+/* Customer navigation and Philippine delivery addresses */
+.customer-menu { position: relative; display: inline-flex; align-items: center; }
+.customer-menu .account-button { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; padding: 9px; border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer; }
+.customer-menu .account-button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.customer-menu-links { position: absolute; top: calc(100% + 8px); right: 0; min-width: 190px; padding: 6px; background: var(--paper, #f1f0eb); border: 1px solid var(--line); box-shadow: 0 10px 24px #0002; z-index: 80; }
+.customer-menu-links[hidden] { display: none !important; }
+.customer-menu-links a { display: block; padding: 13px 15px; color: var(--ink); text-decoration: none; font: 600 13px/1.4 var(--body, sans-serif); white-space: nowrap; }
+.customer-menu-links a:hover, .customer-menu-links a:focus-visible { background: var(--lime); outline-offset: 2px; }
+[data-address-fields] { min-width: 0; grid-column: 1 / -1; }
+.address-select-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.address-select-grid > :last-child { grid-column: 1 / -1; }
+.address-select-grid select { width: 100%; min-width: 0; min-height: 48px; padding: 12px; border: 1px solid var(--line); border-radius: 0; background: var(--paper, #f1f0eb); color: var(--ink); font: 400 14px/1.4 sans-serif; }
+.address-select-grid select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.address-select-grid select:disabled { opacity: .65; cursor: not-allowed; }
+.address-help { display: block; margin-top: 8px; color: var(--muted); font-size: 11px; line-height: 1.6; letter-spacing: 0; }
+.address-status { margin: 8px 0; font: 400 13px/1.5 sans-serif; color: #a33124; }
+.address-status:empty { display: none; }
+[data-address-retry] { padding: 10px 14px; cursor: pointer; }
+@media (max-width: 600px) { .address-select-grid { grid-template-columns: 1fr; } .customer-menu-links { max-width: calc(100vw - 32px); } }

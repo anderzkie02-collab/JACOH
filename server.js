@@ -32,7 +32,7 @@ async function servePage(request, response, url) {
       response.writeHead(302, { Location: "/sign-in", "Cache-Control": "no-store" }).end(); return;
     }
     if (pagePath === "/account" && !user) {
-      response.writeHead(302, { Location: "/sign-in?next=%2Faccount", "Cache-Control": "no-store" }).end(); return;
+      response.writeHead(302, { Location: "/sign-in?next=" + encodeURIComponent("/account" + (["settings", "orders"].includes(url.searchParams.get("tab")) ? "?tab=" + url.searchParams.get("tab") : "")), "Cache-Control": "no-store" }).end(); return;
     }
     if (pagePath === "/customer-inquiries" && !user) {
       response.writeHead(302, { Location: "/sign-in?next=%2Fcustomer-inquiries", "Cache-Control": "no-store" }).end(); return;

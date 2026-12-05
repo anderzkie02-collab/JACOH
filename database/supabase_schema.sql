@@ -308,3 +308,6 @@ begin
     execute format('revoke all on public.%I from anon, authenticated', t.tablename);
   end loop;
 end $$;
+
+-- Structured Philippine address selections; existing addresses remain unchanged.
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS address_details jsonb NOT NULL DEFAULT '{}'::jsonb;

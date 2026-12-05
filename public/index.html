@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="/portal.css" />
     <link rel="stylesheet" href="/account.css" />
     <script src="/api.js" defer></script>
+    <script src="/customer-ui.js" defer></script>
     <script src="/app.js" defer></script>
     <script src="/account.js" defer></script>
     <script src="/portal.js" defer></script>
@@ -37,15 +38,12 @@
         <nav class="desktop-nav" aria-label="Main navigation">
           <a href="#collection" data-nav-filter="All">SHOP ALL <span>↘</span></a>
           <a href="#collection" data-nav-filter="New">DROP 06 <span class="nav-dot"></span></a>
-          <a href="#story">OUR CITY</a>
         </nav>
         <div class="header-actions">
           <button class="icon-button" id="search-button" aria-label="Search products">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.5"></circle><path d="m16 16 4.2 4.2"></path></svg>
           </button>
-          <button class="icon-button account-button" id="account-button" aria-label="Account and customer inquiries">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"></circle><path d="M4.5 20c.8-3.3 3.5-5.2 7.5-5.2s6.7 1.9 7.5 5.2"></path></svg>
-          </button>
+          <div data-account-menu-host></div>
           <button class="bag-button" id="bag-button" aria-label="Open shopping bag, 0 items">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1 13H6L5 8Z"></path><path d="M9 9V6a3 3 0 0 1 6 0v3"></path></svg>
             <span>BAG <b id="bag-count">0</b></span>
@@ -64,7 +62,6 @@
         <a href="#collection" data-nav-filter="Outerwear">Outerwear</a>
         <a href="#collection" data-nav-filter="Bottoms">Bottoms</a>
           <a href="#collection" data-nav-filter="Accessories">Accessories</a>
-          <a href="#story">Our city</a>
           <a href="/customer-inquiries">Account / Inquiries</a>
         </div>
     </header>
@@ -109,33 +106,7 @@
         </div>
       </section>
 
-      <section class="campaign section-wrap" id="story">
-        <div class="campaign-kicker">MADE IN THE CITY&nbsp; / &nbsp;WORN EVERYWHERE</div>
-        <div class="campaign-main">
-          <div class="campaign-title"><span>OUT</span><span>AFTER</span><span>HOURS<span class="lime-period">.</span></span></div>
-          <div class="campaign-copy">
-            <div class="eyebrow">A UNIFORM FOR THE IN-BETWEEN</div>
-            <p>From the last jeepney home to the first light on the block. Drop 06 is built for long nights, familiar corners and whatever comes next.</p>
-            <a class="text-link" href="#collection">EXPLORE THE COLLECTION <span>↗</span></a>
-          </div>
-        </div>
-        <div class="campaign-footer"><span>DESIGNED WITH INTENTION</span><span>JACOH APPAREL / 2026</span></div>
-      </section>
 
-      <section class="newsletter section-wrap">
-        <div>
-          <div class="eyebrow eyebrow-lime">THE LIST / 001</div>
-          <h2>FIRST IN.<br /><em>NEVER LATE.</em></h2>
-        </div>
-        <form id="newsletter-form" class="newsletter-form">
-          <label for="newsletter-email">Get updates on the next drop.</label>
-          <div class="newsletter-input-row">
-            <input id="newsletter-email" type="email" placeholder="YOUR EMAIL ADDRESS" required />
-            <button type="submit" aria-label="Subscribe to the JACOH mailing list">JOIN <span>↗</span></button>
-          </div>
-          <small>Your address is saved for JACOH announcements. Email delivery isn't configured yet.</small>
-        </form>
-      </section>
     </main>
 
     <footer class="site-footer">
@@ -145,7 +116,7 @@
           <span class="wordmark-copy"><strong>JACOH</strong><small>APPAREL</small></span>
         </a>
         <p>BUILT FOR THE STREETS.<br />ALWAYS IN MOTION.</p>
-        <div class="footer-links"><a href="#collection">SHOP</a><a href="#story">ABOUT JACOH</a><a href="/customer-inquiries">ACCOUNT / INQUIRIES</a><a href="mailto:hello@jacoh.apparel">CONTACT</a></div>
+        <div class="footer-links"><a href="#collection">SHOP</a><a href="/account?tab=settings">MY ACCOUNT</a><a href="/customer-inquiries">INQUIRIES</a><a href="/account?tab=orders">MY ORDERS</a></div>
         <a class="back-top" href="#top" aria-label="Back to top">↑</a>
       </div>
       <div class="footer-bottom"><span>© 2026 JACOH APPAREL</span><span>TALISAY CITY, PHILIPPINES</span><span class="demo-note">LIVE CATALOG · SECURE CHECKOUT</span></div>
@@ -197,7 +168,7 @@
               <legend>01 / CONTACT</legend>
               <div class="form-grid">
                 <label class="field field-full">EMAIL ADDRESS<input name="email" type="email" placeholder="you@example.com" autocomplete="email" required /></label>
-                <label class="field field-full">PHONE NUMBER<input name="phone" type="tel" placeholder="+63 9XX XXX XXXX" autocomplete="tel" required /></label>
+                <label class="field field-full">PHONE NUMBER<input name="phone" type="tel" placeholder="09XXXXXXXXX" autocomplete="tel-national" inputmode="numeric" minlength="11" maxlength="11" pattern="[0-9]{11}" data-phone required /></label>
               </div>
             </fieldset>
             <fieldset>
@@ -205,8 +176,8 @@
               <div class="form-grid">
                 <label class="field">FIRST NAME<input name="firstName" autocomplete="given-name" required /></label>
                 <label class="field">LAST NAME<input name="lastName" autocomplete="family-name" required /></label>
-                <label class="field field-full">STREET ADDRESS<input name="address" autocomplete="street-address" required /></label>
-                <label class="field">CITY<input name="city" value="Talisay City" autocomplete="address-level2" required /></label>
+                <label class="field field-full">STREET ADDRESS<input name="address" maxlength="180" autocomplete="street-address" required /></label>
+                <div class="field-full" data-address-fields data-required="true"></div>
                 <label class="field">POSTAL CODE<input name="postal" inputmode="numeric" autocomplete="postal-code" required /></label>
                 <label class="field field-full">DELIVERY NOTES <span class="optional">OPTIONAL</span><input name="notes" placeholder="Gate code, landmark, or anything helpful" /></label>
               </div>

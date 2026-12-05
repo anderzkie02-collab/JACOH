@@ -11,7 +11,7 @@
   const steps = [["to_pack", "ORDER PLACED"], ["processing", "PACKING"], ["ready_to_ship", "READY TO SHIP"], ["out_for_delivery", "OUT FOR DELIVERY"], ["completed", "DELIVERED"]];
   const stars = (n) => `<span class="stars" aria-label="${n} out of 5">${"★".repeat(n)}${"☆".repeat(5 - n)}</span>`;
 
-  const ui = { tab: new URLSearchParams(location.search).get("tab") === "settings" ? "settings" : "orders", user: null, orders: [], profile: null, openReview: null, notice: "", noticeKind: "", logistics: [] };
+  const ui = { tab: new URLSearchParams(location.search).get("tab") === "orders" ? "orders" : "settings", user: null, orders: [], profile: null, openReview: null, notice: "", noticeKind: "", logistics: [] };
 
   document.body.classList.add("customer-account-active");
   page.hidden = false;
@@ -19,7 +19,7 @@
 
   function shell(body) {
     return `<div class="customer-account-shell"><header class="customer-account-header"><a class="wordmark" href="/" aria-label="JACOH Apparel home"><span class="wordmark-icon" aria-hidden="true">J<span>A</span></span><span class="wordmark-copy"><strong>JACOH</strong><small>APPAREL</small></span></a>
-      <div class="customer-account-actions"><a class="customer-back-link" href="/">SHOP ↗</a><a class="customer-back-link" href="/customer-inquiries">INQUIRIES</a><span>${esc(ui.user?.name || "")}</span><button type="button" data-signout>SIGN OUT</button></div></header>${body}</div>`;
+      <div class="customer-account-actions"><a class="customer-back-link" href="/">SHOP ↗</a>${window.JacohCustomer.menu()}<span>${esc(ui.user?.name || "")}</span><button type="button" data-signout>SIGN OUT</button></div></header>${body}</div>`;
   }
 
   function orderCard(order) {
@@ -73,8 +73,8 @@
     const field = (name, label, value, extra = "") => `<label class="acct-field"><span>${label}</span><input name="${name}" value="${esc(value)}" ${extra} /></label>`;
     return `<div class="acct-settings"><form class="acct-card" data-profile-form><h2>PERSONAL DETAILS</h2>
       <label class="acct-field"><span>EMAIL</span><input value="${esc(p.email)}" disabled /><small>Your email is your sign-in and can't be changed here.</small></label>
-      ${field("fullName", "FULL NAME", p.fullName, 'required maxlength="120" autocomplete="name"')}${field("phone", "PHONE NUMBER", p.phone, 'maxlength="40" autocomplete="tel"')}
-      ${field("address", "STREET ADDRESS", p.address, 'maxlength="255" autocomplete="street-address"')}${field("city", "CITY", p.city, 'maxlength="120" autocomplete="address-level2"')}${field("postalCode", "POSTAL CODE", p.postalCode, 'maxlength="24" autocomplete="postal-code"')}
+      ${field("fullName", "FULL NAME", p.fullName, 'required maxlength="120" autocomplete="name"')}${field("phone", "PHONE NUMBER", window.JacohCustomer.normalizePhone(p.phone), 'type="tel" minlength="11" maxlength="11" pattern="[0-9]{11}" inputmode="numeric" autocomplete="tel-national" data-phone')}
+      ${field("address", "STREET ADDRESS", p.address, 'maxlength="255" autocomplete="street-address"')}<div data-address-fields></div>${field("postalCode", "POSTAL CODE", p.postalCode, 'maxlength="24" autocomplete="postal-code"')}
       <button type="submit" class="acct-primary">SAVE CHANGES</button></form>
       <form class="acct-card" data-password-form><h2>CHANGE PASSWORD</h2><p class="acct-hint">After saving, you will be signed out and can sign in with the new password.</p>
       <label class="acct-field"><span>CURRENT PASSWORD</span><input type="password" name="currentPassword" required maxlength="72" autocomplete="current-password" /></label>
@@ -88,6 +88,7 @@
       <nav class="acct-tabs" aria-label="Account sections"><button type="button" data-tab="orders" class="${ui.tab === "orders" ? "on" : ""}">MY ORDERS</button><button type="button" data-tab="settings" class="${ui.tab === "settings" ? "on" : ""}">SETTINGS</button></nav>
       <div class="acct-notice ${ui.noticeKind}" role="status" ${ui.notice ? "" : "hidden"}>${esc(ui.notice)}</div>
       ${ui.tab === "orders" ? ordersView() : settingsView()}</div>`);
+    if (ui.tab === "settings") window.JacohCustomer.mountAddress(page.querySelector("[data-profile-form]"), ui.profile?.addressDetails || {});
   }
 
   function notify(message, kind = "") { ui.notice = message; ui.noticeKind = kind; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
@@ -107,7 +108,7 @@
       await Promise.all([loadOrders(), loadProfile()]);
       render();
     } catch (error) {
-      if (error.status === 401) { window.location.replace("/sign-in?next=%2Faccount"); return; }
+      if (error.status === 401) { window.location.replace("/sign-in?next=" + encodeURIComponent("/account?tab=" + ui.tab)); return; }
       page.innerHTML = shell(`<div class="customer-account-content"><h1>ACCOUNT UNAVAILABLE</h1><p>${esc(error.message)}</p><button class="acct-primary" type="button" data-retry>TRY AGAIN ↗</button></div>`);
     }
   }
@@ -115,7 +116,7 @@
   page.addEventListener("click", async (event) => {
     const t = event.target.closest("button");
     if (!t) return;
-    if (t.dataset.tab) { ui.tab = t.dataset.tab; ui.notice = ""; render(); return; }
+    if (t.dataset.tab) { ui.tab = t.dataset.tab; history.replaceState(null, "", "/account?tab=" + ui.tab); ui.notice = ""; render(); return; }
     if (t.dataset.openReview) { ui.openReview = ui.openReview === t.dataset.openReview ? null : t.dataset.openReview; render(); return; }
     if (t.hasAttribute("data-close-review")) { ui.openReview = null; render(); return; }
     if (t.dataset.star) {

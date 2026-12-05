@@ -320,7 +320,7 @@
   function authPage(signUp) {
     const title = signUp ? "MAKE IT<br><em>YOURS.</em>" : "GOOD TO<br><em>SEE YOU.</em>";
     const nextParam = new URLSearchParams(location.search).get("next");
-    const inquiryNext = ["/customer-inquiries", "/account", "/?checkout=1"].includes(nextParam) ? `?next=${encodeURIComponent(nextParam)}` : "";
+    const inquiryNext = ["/customer-inquiries", "/account", "/account?tab=settings", "/account?tab=orders", "/?checkout=1"].includes(nextParam) ? `?next=${encodeURIComponent(nextParam)}` : "";
     const accountSwitchPath = `${signUp ? "/sign-in" : "/sign-up"}${inquiryNext}`;
     return `<main class="auth-layout">
       <section class="auth-story">${logo()}<div class="auth-story-copy"><div class="portal-kicker"><span></span> JACOH / ACCOUNT ACCESS</div><h1>${title}</h1><p>Heavy layers. Muted tones. Your rotation, all in one place.</p><div class="auth-edition"><strong>06</strong><span>AFTER DARK<br />MEMBER ACCESS</span></div></div><div class="auth-story-footer"><span>BUILT FOR THE STREETS.</span><span>ALWAYS IN MOTION.</span></div></section>
@@ -538,7 +538,7 @@
         ? await api.request("/api/auth/login", { method: "POST", body: JSON.stringify({ email: form.elements.email.value, password: form.elements.password.value, remember: form.elements.remember.checked }) })
         : await api.request("/api/auth/signup", { method: "POST", body: JSON.stringify({ name: form.elements.name.value, email: form.elements.email.value, password: form.elements.password.value }) });
       const next = new URLSearchParams(location.search).get("next");
-      window.location.assign(data.user?.accountType === "customer" && ["/customer-inquiries", "/account", "/?checkout=1"].includes(next) ? next : data.redirect);
+      window.location.assign(data.user?.accountType === "customer" && ["/customer-inquiries", "/account", "/account?tab=settings", "/account?tab=orders", "/?checkout=1"].includes(next) ? next : data.redirect);
     } catch (error) { form.elements.password.value = ""; notify(error.message); submit.disabled = false; }
   });
 

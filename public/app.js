@@ -605,10 +605,11 @@ async function prefillCheckout() {
   setIfEmpty("lastName", parts.length > 1 ? parts[parts.length - 1] : "");
   try {
     if (!state.profile) state.profile = (await window.JacohAPI.request("/api/customer/profile")).profile;
-    setIfEmpty("phone", state.profile.phone); setIfEmpty("address", state.profile.address);
+    setIfEmpty("phone", window.JacohCustomer.normalizePhone(state.profile.phone)); setIfEmpty("address", state.profile.address);
     setIfEmpty("postal", state.profile.postalCode);
-    if (state.profile.city) form.elements.city.value = state.profile.city;
+    await window.JacohCustomer.mountAddress(form, state.profile.addressDetails || {});
   } catch { /* Saved details are a convenience only. */ }
+  window.JacohCustomer.mountAddress(form, state.profile?.addressDetails || {});
 }
 
 async function openCheckout() {
@@ -705,7 +706,7 @@ async function loadCustomerInquiryPage(banner = "") {
   document.body.classList.add("customer-inquiries-active");
   page.hidden = false;
   document.title = "My inquiries — JACOH Apparel";
-  page.innerHTML = `<div class="customer-account-shell"><header class="customer-account-header"><a class="wordmark" href="/" aria-label="JACOH Apparel home"><span class="wordmark-icon" aria-hidden="true">J<span>A</span></span><span class="wordmark-copy"><strong>JACOH</strong><small>APPAREL</small></span></a><span class="customer-header-links"><a class="customer-back-link" href="/account">MY ACCOUNT</a><a class="customer-back-link" href="/">BACK TO THE DROP ↗</a></span></header><div class="customer-account-content"><p class="eyebrow">CUSTOMER CARE / PRIVATE INBOX</p><h1>MY INQUIRIES</h1><p class="customer-account-intro">Keep the conversation here. Email notifications are not configured.</p><div class="customer-inquiry-notice" role="status">${escapeHTML(banner || "Loading your inquiries…")}</div></div></div>`;
+  page.innerHTML = `<div class="customer-account-shell"><header class="customer-account-header"><a class="wordmark" href="/" aria-label="JACOH Apparel home"><span class="wordmark-icon" aria-hidden="true">J<span>A</span></span><span class="wordmark-copy"><strong>JACOH</strong><small>APPAREL</small></span></a><span class="customer-header-links">${window.JacohCustomer.menu()}<a class="customer-back-link" href="/">BACK TO THE DROP ↗</a></span></header><div class="customer-account-content"><p class="eyebrow">CUSTOMER CARE / PRIVATE INBOX</p><h1>MY INQUIRIES</h1><p class="customer-account-intro">Keep the conversation here. Email notifications are not configured.</p><div class="customer-inquiry-notice" role="status">${escapeHTML(banner || "Loading your inquiries…")}</div></div></div>`;
   try {
     const session = await window.JacohAPI.request("/api/auth/me");
     if (session.user.accountType !== "customer") { window.location.replace(session.user.accountType === "owner" ? "/owner" : "/seller"); return; }
@@ -716,7 +717,7 @@ async function loadCustomerInquiryPage(banner = "") {
     const inquiries = inquiryData.inquiries || [];
     const productOptions = (catalogData.products || []).map((product) => `<option value="${escapeHTML(product.id)}">${escapeHTML(product.name)}</option>`).join("");
     const inquiryCards = inquiries.length ? inquiries.map((item) => `<article class="customer-inquiry-card"><div class="customer-inquiry-card-top"><div><span class="eyebrow">${escapeHTML(item.subject)}</span><small>SUBMITTED ${inquiryDate(item.createdAt)}</small></div><span class="customer-inquiry-status">${escapeHTML(item.status.toUpperCase())}</span></div><div class="customer-inquiry-contact"><span>YOUR JACOH CONTACT</span><strong>${escapeHTML(item.assignedStaffName || "JACOH Support")}</strong></div><div class="customer-inquiry-message"><span>YOUR MESSAGE</span><p>${escapeHTML(item.message)}</p></div>${item.response ? `<div class="customer-inquiry-reply"><span>REPLY FROM ${escapeHTML(item.responderName || item.assignedStaffName || "JACOH Support")}</span><p>${escapeHTML(item.response)}</p></div>` : `<p class="customer-inquiry-waiting">Your contact will reply here when they update this inquiry.</p>`}</article>`).join("") : `<div class="customer-inquiry-empty"><span class="eyebrow">NO CONVERSATIONS YET</span><p>Send a question using the form and the JACOH team will reply here.</p></div>`;
-    page.innerHTML = `<div class="customer-account-shell"><header class="customer-account-header"><a class="wordmark" href="/" aria-label="JACOH Apparel home"><span class="wordmark-icon" aria-hidden="true">J<span>A</span></span><span class="wordmark-copy"><strong>JACOH</strong><small>APPAREL</small></span></a><div class="customer-account-actions"><a class="customer-back-link" href="/account">MY ACCOUNT</a><span>${escapeHTML(session.user.name)}</span><button type="button" data-customer-signout>SIGN OUT</button></div></header><div class="customer-account-content"><p class="eyebrow">CUSTOMER CARE / PRIVATE INBOX</p><h1>MY INQUIRIES</h1><p class="customer-account-intro">Keep the conversation here. Email notifications are not configured.</p><div class="customer-inquiry-notice" role="status">${escapeHTML(banner)}</div><div class="customer-inquiry-layout"><section class="customer-inquiry-list"><div class="customer-inquiry-section-head"><span class="eyebrow">YOUR CONVERSATIONS</span><strong>${inquiries.length}</strong></div>${inquiryCards}</section><section class="customer-inquiry-compose"><span class="eyebrow">NEED A HAND?</span><h2>MESSAGE THE TEAM</h2><p>Choose a product or send a general question. We’ll show you which staff member is handling it.</p><form id="customer-inquiry-form"><input type="hidden" name="name" value="${escapeHTML(session.user.name)}" /><input type="hidden" name="email" value="${escapeHTML(session.user.email)}" /><label>RELATED PRODUCT <select name="productId"><option value="">GENERAL QUESTION</option>${productOptions}</select></label><label>SUBJECT <input name="subject" maxlength="180" required /></label><label>MESSAGE <textarea name="message" maxlength="4000" rows="5" required></textarea></label><button class="customer-inquiry-submit" type="submit">SEND INQUIRY <span>↗</span></button></form></section></div><footer class="customer-account-footer"><a href="/">JACOH APPAREL / BACK TO SHOP ↑</a></footer></div></div>`;
+    page.innerHTML = `<div class="customer-account-shell"><header class="customer-account-header"><a class="wordmark" href="/" aria-label="JACOH Apparel home"><span class="wordmark-icon" aria-hidden="true">J<span>A</span></span><span class="wordmark-copy"><strong>JACOH</strong><small>APPAREL</small></span></a><div class="customer-account-actions">${window.JacohCustomer.menu()}<span>${escapeHTML(session.user.name)}</span><button type="button" data-customer-signout>SIGN OUT</button></div></header><div class="customer-account-content"><p class="eyebrow">CUSTOMER CARE / PRIVATE INBOX</p><h1>MY INQUIRIES</h1><p class="customer-account-intro">Keep the conversation here. Email notifications are not configured.</p><div class="customer-inquiry-notice" role="status">${escapeHTML(banner)}</div><div class="customer-inquiry-layout"><section class="customer-inquiry-list"><div class="customer-inquiry-section-head"><span class="eyebrow">YOUR CONVERSATIONS</span><strong>${inquiries.length}</strong></div>${inquiryCards}</section><section class="customer-inquiry-compose"><span class="eyebrow">NEED A HAND?</span><h2>MESSAGE THE TEAM</h2><p>Choose a product or send a general question. We’ll show you which staff member is handling it.</p><form id="customer-inquiry-form"><input type="hidden" name="name" value="${escapeHTML(session.user.name)}" /><input type="hidden" name="email" value="${escapeHTML(session.user.email)}" /><label>RELATED PRODUCT <select name="productId"><option value="">GENERAL QUESTION</option>${productOptions}</select></label><label>SUBJECT <input name="subject" maxlength="180" required /></label><label>MESSAGE <textarea name="message" maxlength="4000" rows="5" required></textarea></label><button class="customer-inquiry-submit" type="submit">SEND INQUIRY <span>↗</span></button></form></section></div><footer class="customer-account-footer"><a href="/">JACOH APPAREL / BACK TO SHOP ↑</a></footer></div></div>`;
   } catch (error) {
     if (error.status === 401) { window.location.replace("/sign-in?next=%2Fcustomer-inquiries"); return; }
     page.innerHTML = `<div class="customer-account-shell"><header class="customer-account-header"><a class="wordmark" href="/">JACOH APPAREL</a><a href="/">BACK TO SHOP ↗</a></header><div class="customer-account-content"><h1>INBOX UNAVAILABLE</h1><p>${escapeHTML(error.message)}</p><button class="customer-inquiry-submit" type="button" data-retry-customer-inquiries>TRY AGAIN ↗</button></div></div>`;
@@ -746,12 +747,7 @@ document.addEventListener("click", (event) => {
     menu.hidden = !menu.hidden;
     target.setAttribute("aria-expanded", String(!menu.hidden));
   }
-  if (target.id === "account-button") {
-    event.preventDefault();
-    window.JacohAPI.request("/api/auth/me").then(({ user }) => {
-      window.location.assign(user.accountType === "customer" ? "/account" : user.accountType === "owner" ? "/owner" : "/seller");
-    }).catch(() => window.location.assign("/sign-in?next=%2Faccount"));
-  }
+
   if (target.hasAttribute("data-customer-signout")) {
     target.disabled = true;
     window.JacohAPI.request("/api/auth/logout", { method: "POST", body: "{}" }).then(() => window.location.assign("/")).catch((error) => {
@@ -874,7 +870,7 @@ document.getElementById("checkout-form").addEventListener("submit", async (event
     const values = new FormData(form);
     const result = await window.JacohAPI.request("/api/orders", { method: "POST", body: JSON.stringify({
       name: `${values.get("firstName")} ${values.get("lastName")}`.trim(), email: values.get("email"), phone: values.get("phone"),
-      address: values.get("address"), city: values.get("city"), postalCode: values.get("postal"), notes: values.get("notes"),
+      address: values.get("address"), provinceCode: values.get("provinceCode"), cityCode: values.get("cityCode"), barangayCode: values.get("barangayCode"), postalCode: values.get("postal"), notes: values.get("notes"),
       paymentMethod: values.get("payment") || "cash_on_delivery",
       paymentChannel: form.querySelector('input[name="payment"]:checked')?.dataset.paymentChannel || null,
       logisticsProvider: values.get("logistics") || "", idempotencyKey: state.pendingOrderReference,
@@ -900,16 +896,6 @@ document.getElementById("checkout-form").addEventListener("submit", async (event
   } finally { button.disabled = false; }
 });
 
-document.getElementById("newsletter-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (!event.currentTarget.reportValidity()) return;
-  const form = event.currentTarget;
-  try {
-    const result = await window.JacohAPI.request("/api/newsletter", { method: "POST", body: JSON.stringify({ email: form.querySelector('input[type="email"]').value }) });
-    form.reset();
-    showToast(result.message);
-  } catch (error) { showToast(error.message); }
-});
 
 document.addEventListener("submit", async (event) => {
   const form = event.target.closest("#customer-inquiry-form");

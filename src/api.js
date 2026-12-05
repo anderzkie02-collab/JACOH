@@ -6,6 +6,7 @@ const {
   currentUser, startSession, endSession, activity, requireUser, randomToken, digest, clearCookie, SESSION_COOKIE, expiryDate
 } = require("./security");
 const paymongo = require("./paymongo");
+const { phoneNumber, deliveryAddress } = require("./customer-address");
 
 const freeDelivery = 3500;
 const deliveryFee = 120;
@@ -832,9 +833,10 @@ async function dispatchApi(request, response, url, pool) {
     const body = await readJson(request);
     const name = text(body.name, 120, "Name");
     const address = signedIn.email;
-    const phone = text(body.phone, 40, "Phone number");
-    const street = text(body.address, 255, "Street address");
-    const city = text(body.city, 120, "City");
+    const phone = phoneNumber(body.phone);
+    const addressDetails = deliveryAddress(body);
+    const street = addressDetails.formattedStreet;
+    const city = addressDetails.formattedCity;
     const postal = text(body.postalCode, 24, "Postal code");
     const notes = text(body.notes || "", 500, "Delivery notes", false);
     const clientReference = text(body.idempotencyKey, 64, "Checkout reference");
@@ -896,8 +898,8 @@ async function dispatchApi(request, response, url, pool) {
       const shipping = subtotal >= freeDelivery ? 0 : deliveryFee;
       const total = subtotal + shipping;
       await connection.execute(
-        "INSERT INTO customers (user_id,email,full_name,phone,address,city,postal_code) VALUES (?,?,?,?,?,?,?) ON CONFLICT (email) DO UPDATE SET user_id=COALESCE(EXCLUDED.user_id,customers.user_id),full_name=EXCLUDED.full_name,phone=EXCLUDED.phone,address=EXCLUDED.address,city=EXCLUDED.city,postal_code=EXCLUDED.postal_code",
-        [signedIn.id, address, name, phone, street, city, postal]
+        "INSERT INTO customers (user_id,email,full_name,phone,address,city,postal_code,address_details) VALUES (?,?,?,?,?,?,?,?::jsonb) ON CONFLICT (email) DO UPDATE SET user_id=COALESCE(EXCLUDED.user_id,customers.user_id),full_name=EXCLUDED.full_name,phone=EXCLUDED.phone,address=EXCLUDED.address,city=EXCLUDED.city,postal_code=EXCLUDED.postal_code,address_details=EXCLUDED.address_details",
+        [signedIn.id, address, name, phone, street, city, postal, JSON.stringify(addressDetails)]
       );
       const [customer] = await connection.execute("SELECT id FROM customers WHERE email=? LIMIT 1", [address]);
       if (!customer[0]) throw Object.assign(new Error("Your customer account could not be linked to the order."), { statusCode: 409 });
@@ -974,18 +976,36 @@ async function dispatchApi(request, response, url, pool) {
       return json(response, 200, { ok: true, items });
     }
     if (method === "GET" && route === "/api/customer/profile") {
-      const [rows] = await pool.execute("SELECT phone,address,city,postal_code postalCode FROM customers WHERE user_id=? LIMIT 1", [customer.id]);
+      const [rows] = await pool.execute("SELECT phone,address,city,postal_code postalCode,address_details addressDetails FROM customers WHERE user_id=? LIMIT 1", [customer.id]);
       const detail = rows[0] || {};
-      return json(response, 200, { profile: { email: customer.email, fullName: customer.full_name, phone: detail.phone || "", address: detail.address || "", city: detail.city || "", postalCode: detail.postalCode || "" } });
+      return json(response, 200, { profile: { email: customer.email, fullName: customer.full_name, phone: detail.phone || "", address: detail.addressDetails?.street || detail.address || "", city: detail.city || "", postalCode: detail.postalCode || "", addressDetails: detail.addressDetails || {} } });
     }
     if (method === "PATCH" && route === "/api/customer/profile") {
       const body = await readJson(request);
-      const fullName = text(body.fullName, 120, "Full name"); const phone = text(body.phone || "", 40, "Phone number", false);
-      const address = text(body.address || "", 255, "Street address", false); const city = text(body.city || "", 120, "City", false); const postal = text(body.postalCode || "", 24, "Postal code", false);
-      await pool.execute("UPDATE users SET full_name=? WHERE id=?", [fullName, customer.id]);
-      const [updated] = await pool.execute("UPDATE customers SET full_name=?,phone=?,address=?,city=?,postal_code=? WHERE user_id=?", [fullName, phone, address, city, postal, customer.id]);
-      if (!updated.affectedRows) await pool.execute("INSERT INTO customers (user_id,email,full_name,phone,address,city,postal_code) VALUES (?,?,?,?,?,?,?) ON CONFLICT (email) DO UPDATE SET user_id=EXCLUDED.user_id,full_name=EXCLUDED.full_name,phone=EXCLUDED.phone,address=EXCLUDED.address,city=EXCLUDED.city,postal_code=EXCLUDED.postal_code", [customer.id, customer.email, fullName, phone, address, city, postal]);
-      await activity(pool, customer.id, "account.profile_updated", "Profile updated");
+      const fullName = text(body.fullName, 120, "Full name");
+      const phone = phoneNumber(body.phone, false);
+      const addressDetails = deliveryAddress(body, false);
+      const [previous] = await pool.execute("SELECT address,city,address_details addressDetails FROM customers WHERE user_id=? LIMIT 1", [customer.id]);
+      const old = previous[0] || {};
+      const rawAddress = text(body.address || "", 255, "Street address", false);
+      // Preserve a legacy saved address until the customer selects a complete replacement.
+      if (!addressDetails && rawAddress && rawAddress !== (old.addressDetails?.street || old.address || "")) {
+        return fail(response, 400, "Choose province, city / municipality and barangay for your new address.", "invalid_address");
+      }
+      const address = addressDetails?.formattedStreet || old.address || "";
+      const city = addressDetails?.formattedCity || old.city || "";
+      const details = addressDetails || old.addressDetails || {};
+      const postal = text(body.postalCode || "", 24, "Postal code", false);
+      const connection = await pool.getConnection();
+      try {
+        await connection.beginTransaction();
+        await connection.execute("UPDATE users SET full_name=? WHERE id=?", [fullName, customer.id]);
+        await connection.execute("INSERT INTO customers (user_id,email,full_name,phone,address,city,postal_code,address_details) VALUES (?,?,?,?,?,?,?,?::jsonb) ON CONFLICT (email) DO UPDATE SET user_id=EXCLUDED.user_id,full_name=EXCLUDED.full_name,phone=EXCLUDED.phone,address=EXCLUDED.address,city=EXCLUDED.city,postal_code=EXCLUDED.postal_code,address_details=EXCLUDED.address_details,updated_at=now()", [customer.id, customer.email, fullName, phone, address, city, postal, JSON.stringify(details)]);
+        await activity(connection, customer.id, "account.profile_updated", "Profile updated");
+        await connection.commit();
+      } catch (error) {
+        await connection.rollback(); throw error;
+      } finally { connection.release(); }
       return json(response, 200, { ok: true });
     }
     if (method === "GET" && route === "/api/customer/orders") {
