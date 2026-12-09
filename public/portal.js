@@ -11,6 +11,7 @@
   } catch { /* Keep the server default when local storage is unavailable. */ }
   let dashboardSequence = 0;
   let dashboardRequests = 0;
+  let workspaceNavigationSequence = 0;
   let olapSequence = 0;
   function dashboardPath() {
     return "/api/dashboard" + (transactionScope ? "?transactions=" + encodeURIComponent(transactionScope) : "");
@@ -293,6 +294,7 @@
     const panelId = (activeLink || requestedId === "profile") && Object.prototype.hasOwnProperty.call(workspaceTargets, requestedId) ? requestedId : "overview";
     const formSlot = root.querySelector("#workspace-form-slot");
     if (formSlot?.dataset.panel && formSlot.dataset.panel !== panelId) closeWorkspaceForm();
+    if (root.dataset.activeWorkspacePanel !== panelId) ++workspaceNavigationSequence;
     root.dataset.activeWorkspacePanel = panelId;
     const visibleNodes = new Set((workspaceTargets[panelId] || []).flatMap((selector) => [...root.querySelectorAll(selector)]));
     const managedNodes = new Set(Object.values(workspaceTargets).flat().flatMap((selector) => [...root.querySelectorAll(selector)]));
@@ -590,20 +592,22 @@
     const openForm = root.querySelector("#workspace-form-slot");
     if (background && (document.hidden || dashboardRequests || (openForm && !openForm.hidden) || root.querySelector("input:focus,select:focus,textarea:focus"))) return;
     const version = ++dashboardSequence;
-    const currentPanel = selectedPanel || root.dataset.activeWorkspacePanel || "overview";
-    const state = {
-      search: root.querySelector("[data-dashboard-search]")?.value || "",
-      accountSearch: root.querySelector("[data-customer-account-search]")?.value || "",
-      filter: root.querySelector("[data-order-filter].active")?.dataset.orderFilter || "all",
-      olap: [...(root.querySelector("[data-olap-filter-form]")?.elements || [])].filter((field) => field.name).map((field) => [field.name, field.value]),
-      scroll: root.querySelector(".workspace-main")?.scrollTop || 0,
-      windowScroll: window.scrollY,
-      tables: [...root.querySelectorAll(".table-scroll")].map((table) => table.scrollLeft)
-    };
+    const navigationVersion = workspaceNavigationSequence;
     dashboardRequests++;
     try {
       const data = await api.request(dashboardPath());
       if (version !== dashboardSequence) return;
+      // Navigation and view state may change while the data request is in flight.
+      const currentPanel = (navigationVersion === workspaceNavigationSequence && selectedPanel) || root.dataset.activeWorkspacePanel || "overview";
+      const state = {
+        search: root.querySelector("[data-dashboard-search]")?.value || "",
+        accountSearch: root.querySelector("[data-customer-account-search]")?.value || "",
+        filter: root.querySelector("[data-order-filter].active")?.dataset.orderFilter || "all",
+        olap: [...(root.querySelector("[data-olap-filter-form]")?.elements || [])].filter((field) => field.name).map((field) => [field.name, field.value]),
+        scroll: root.querySelector(".workspace-main")?.scrollTop || 0,
+        windowScroll: window.scrollY,
+        tables: [...root.querySelectorAll(".table-scroll")].map((table) => table.scrollLeft)
+      };
       transactionScope = data.transactionScope;
       dashboardData = data;
       ++olapSequence;
