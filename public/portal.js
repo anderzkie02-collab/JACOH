@@ -1,6 +1,6 @@
 (() => {
   const root = document.getElementById("portal-root");
-  const titles = { "/sign-in": "Account access — JACOH Apparel", "/sign-up": "Create account — JACOH Apparel", "/forgot-password": "Reset customer password — JACOH Apparel", "/reset-password": "Choose a new password — JACOH Apparel", "/seller": "Seller Portal — JACOH Apparel", "/owner": "Admin Portal — JACOH Apparel" };
+  const titles = { "/sign-in": "Account access — JACOH Apparel", "/sign-up": "Create account — JACOH Apparel", "/forgot-password": "Reset customer password — JACOH Apparel", "/reset-password": "Choose a new password — JACOH Apparel", "/seller": "Staff Portal — JACOH Apparel", "/staff": "Staff Portal — JACOH Apparel", "/owner": "Admin Portal — JACOH Apparel" };
   const api = window.JacohAPI;
   let dashboardData = null;
   let olapData = null;
@@ -32,7 +32,11 @@
 
   const workspaceTargets = {
     overview: [".metric-grid"],
+    products: ["#products", "#archived-products"],
     inventory: ["#products", "#inventory", "#archived-products"],
+    sales: ["#sales"],
+    profile: ["#profile"],
+    "store-settings": ["#store-settings"],
     orders: ["#orders"],
     customers: ["#customers"],
     staff: ["#team", "#staff"],
@@ -46,7 +50,11 @@
     inventory: "Manage product listings and review stock on hand.",
     orders: "Review customer orders and update their fulfillment status.",
     customers: "Review customer history from completed store activity.",
-    staff: "Manage Seller accounts and workspace access.",
+    staff: "Manage Staff accounts and workspace access.",
+    products: "Review product listings.",
+    sales: "Sales workflow.",
+    profile: "Your account details.",
+    "store-settings": "Store configuration.",
     "stock-records": "Review inventory receipts and order stock movements.",
     inquiries: "Review customer messages and save a response.",
     activity: "Review the Owner audit trail.",
@@ -157,8 +165,8 @@
     openWorkspaceForm(root.dataset.activeWorkspacePanel || "overview", "password", "CHANGE PASSWORD", "After saving, you will be signed out and can sign in with the new password.", fields, "UPDATE PASSWORD");
   }
   function openInviteForm() {
-    const fields = `${formField("name", "SELLER FULL NAME", { maxlength: 120, autocomplete: "name" })}${formField("email", "SELLER EMAIL", { type: "email", maxlength: 254, autocomplete: "email", placeholder: "seller@example.com" })}`;
-    openWorkspaceForm("staff", "invite", "INVITE SELLER", "A one-time password will be shown here after the new Seller account is created.", fields, "CREATE SELLER");
+    const fields = `${formField("name", "STAFF FULL NAME", { maxlength: 120, autocomplete: "name" })}${formField("email", "STAFF EMAIL", { type: "email", maxlength: 254, autocomplete: "email", placeholder: "staff@example.com" })}`;
+    openWorkspaceForm("staff", "invite", "CREATE STAFF", "A one-time password will be shown here after the new Staff account is created.", fields, "CREATE STAFF");
   }
   function openInquiryForm(inquiryId = "") {
     const item = inquiryId ? dashboardData?.inquiries.find((row) => String(row.id) === String(inquiryId)) : null;
@@ -190,7 +198,7 @@
       durationField.querySelector("input").required = !isPermanent;
     }
   }
-  function showOneTimeCredentials(result, title = "SELLER ACCOUNT CREATED") {
+  function showOneTimeCredentials(result, title = "STAFF ACCOUNT CREATED") {
     const slot = root.querySelector("#workspace-form-slot");
     if (!slot) return;
     slot.hidden = false;
@@ -212,7 +220,7 @@
     if (!dashboardData) return notify("Report data is not ready yet.");
     const data = dashboardData;
     const rows = [
-      ["JACOH OPERATIONS REPORT"], ["Generated", new Date().toISOString()], ["Scope", data.user.accountType === "owner" ? "Owner / store-wide" : `Seller / ${data.user.name}`], ["Transactions", scopeLabel(data)],
+      ["JACOH OPERATIONS REPORT"], ["Generated", new Date().toISOString()], ["Scope", data.user.accountType === "owner" ? "Owner / store-wide" : `Staff / ${data.user.name}`], ["Transactions", scopeLabel(data)],
       [], ["SUMMARY"], ["Metric", "Value"], [data.transactionScope === "demo" ? "Demo order value (PHP, no real payment)" : "Confirmed online / COD order value (PHP)", data.metrics.grossSales], ["Orders", data.metrics.orders], ["Customers", data.metrics.customers], ["Open inquiries", data.metrics.inquiries],
       [], ["DAILY ORDER VALUE - LAST 30 DAYS"], ["Date", "Order value (PHP)"], ...data.dailyRevenue.map((item) => [reportDate(item.day), item.revenue]),
       [], ["TOP PRODUCTS"], ["Product", "Units ordered"], ...data.topProducts.map((item) => [item.name, item.unitsOrdered]),
@@ -272,9 +280,17 @@
     notify("The Owner-only OLAP aggregation has been downloaded.", "workspace-message");
   }
   function selectWorkspacePanel(requestedId, updateUrl = false, preserveScroll = false) {
+    const access = dashboardData?.access;
+    if (!access) return;
+    requestedId = access.aliases[requestedId] || requestedId;
+    const denied = !access.panels.includes(requestedId);
+    if (denied) {
+      requestedId = "overview";
+      history.replaceState(null, "", access.home + "#overview");
+    }
     const links = [...root.querySelectorAll("[data-workspace-nav]")];
     const activeLink = links.find((link) => link.dataset.workspaceNav === requestedId);
-    const panelId = activeLink && Object.prototype.hasOwnProperty.call(workspaceTargets, requestedId) ? requestedId : "overview";
+    const panelId = (activeLink || requestedId === "profile") && Object.prototype.hasOwnProperty.call(workspaceTargets, requestedId) ? requestedId : "overview";
     const formSlot = root.querySelector("#workspace-form-slot");
     if (formSlot?.dataset.panel && formSlot.dataset.panel !== panelId) closeWorkspaceForm();
     root.dataset.activeWorkspacePanel = panelId;
@@ -293,9 +309,9 @@
     });
     const heading = root.querySelector(".workspace-heading");
     if (heading) {
-      heading.querySelector("h1").textContent = (activeLink?.dataset.workspaceLabel || "Dashboard").toUpperCase();
+      heading.querySelector("h1").textContent = (requestedId === "profile" ? "My Profile" : activeLink?.dataset.workspaceLabel || "Dashboard").toUpperCase();
       const description = panelId === "overview"
-        ? root.dataset.workspaceRole === "owner" ? "Your store activity at a glance." : `${root.dataset.workspaceName || "Seller"} · your seller workspace.`
+        ? root.dataset.workspaceRole === "owner" ? "Your store activity at a glance." : `${root.dataset.workspaceName || "Staff"} · your staff workspace.`
         : panelId === "customers" && root.dataset.workspaceRole === "owner"
           ? "Review customer purchase history and manage registered account access."
           : workspaceDescriptions[panelId];
@@ -304,13 +320,14 @@
     const ordersShortcut = root.querySelector('[data-action="jump-orders"]');
     if (ordersShortcut) ordersShortcut.hidden = panelId !== "overview";
     if (updateUrl && location.hash !== `#${panelId}`) {
-      history.pushState({ workspacePanel: panelId }, "", `${location.pathname}${location.search}#${panelId}`);
+      history.pushState({ workspacePanel: panelId }, "", `${access.home}${location.search}#${panelId}`);
     }
     const main = root.querySelector(".workspace-main");
     if (!preserveScroll) {
       if (main) main.scrollTop = 0;
       window.scrollTo(0, 0);
     }
+    if (denied) notify("Access denied", "workspace-message");
     if (panelId === "analytics" && root.dataset.workspaceRole === "owner" && root.dataset.olapInitialized !== "true") {
       root.dataset.olapInitialized = "true";
       void loadOlap(true);
@@ -388,13 +405,13 @@
         <td><strong class="table-id">${esc(order.id)}</strong><small>${date(order.created_at)}</small></td><td><span class="order-item">${esc(order.items)}</span><small>${Number(order.itemQuantity)} item(s)</small></td><td>${esc(order.customer_name)}${order.logisticsName ? `<small>Courier: ${esc(order.logisticsName)}</small>` : ""}</td><td><strong>${money(order.total)}</strong><small>${paymentLabel}</small></td><td><span class="status-pill status-${esc(order.status)}">${esc(statusName(order.status))}</span></td><td>${statusControl}</td></tr>`;
     }).join("");
   }
-  function productRows(products) {
+  function productRows(products, canManage = false) {
     if (!products.length) return `<tr><td colspan="5" class="empty-table">No active products are assigned to this workspace yet.</td></tr>`;
-    return products.map((item) => `<tr data-search-row="${esc(`${item.name} ${item.sku} ${item.category}`)}"><td data-label="PRODUCT"><div class="product-cell"><img src="${esc(item.image)}" alt="" /><div><strong>${esc(item.name)}</strong><small>${esc(item.sku)}</small></div></div></td><td data-label="PRICE">${money(item.price)}</td><td data-label="ON HAND"><strong>${Number(item.stock)}</strong> <span class="stock-unit">units</span></td><td data-label="STATUS"><span class="status-pill ${item.stock < 10 ? "status-new" : "status-done"}">${item.stock < 10 ? "LOW STOCK" : "IN STOCK"}</span></td><td data-label="ACTIONS"><button class="table-action" type="button" data-action="edit-product" data-id="${esc(item.id)}">EDIT ↗</button><button class="table-action" type="button" data-action="restock" data-id="${esc(item.id)}">STOCK +</button><button class="table-action" type="button" data-action="archive-product" data-id="${esc(item.id)}">ARCHIVE</button></td></tr>`).join("");
+    return products.map((item) => `<tr data-search-row="${esc(`${item.name} ${item.sku} ${item.category}`)}"><td data-label="PRODUCT"><div class="product-cell"><img src="${esc(item.image)}" alt="" /><div><strong>${esc(item.name)}</strong><small>${esc(item.sku)}</small></div></div></td><td data-label="PRICE">${money(item.price)}</td><td data-label="ON HAND"><strong>${Number(item.stock)}</strong> <span class="stock-unit">units</span></td><td data-label="STATUS"><span class="status-pill ${item.stock < 10 ? "status-new" : "status-done"}">${item.stock < 10 ? "LOW STOCK" : "IN STOCK"}</span></td><td data-label="ACTIONS">${canManage ? `<button class="table-action" type="button" data-action="edit-product" data-id="${esc(item.id)}">EDIT ↗</button><button class="table-action" type="button" data-action="restock" data-id="${esc(item.id)}">STOCK +</button><button class="table-action" type="button" data-action="archive-product" data-id="${esc(item.id)}">ARCHIVE</button>` : "VIEW ONLY"}</td></tr>`).join("");
   }
-  function archivedProductRows(products) {
+  function archivedProductRows(products, canManage = false) {
     if (!products.length) return `<tr><td colspan="5" class="empty-table">Archived products will appear here. Restoring a product makes it active in the storefront again.</td></tr>`;
-    return products.map((item) => `<tr data-search-row="${esc(`${item.name} ${item.sku} ${item.category}`)}"><td><div class="product-cell"><img src="${esc(item.image)}" alt="" /><div><strong>${esc(item.name)}</strong><small>${esc(item.sku)}</small></div></div></td><td>${money(item.price)}</td><td>${Number(item.stock)} <span class="stock-unit">units</span></td><td><span class="status-pill status-new">ARCHIVED</span></td><td><button class="table-action" type="button" data-action="restore-product" data-id="${esc(item.id)}">RESTORE ↗</button></td></tr>`).join("");
+    return products.map((item) => `<tr data-search-row="${esc(`${item.name} ${item.sku} ${item.category}`)}"><td><div class="product-cell"><img src="${esc(item.image)}" alt="" /><div><strong>${esc(item.name)}</strong><small>${esc(item.sku)}</small></div></div></td><td>${money(item.price)}</td><td>${Number(item.stock)} <span class="stock-unit">units</span></td><td><span class="status-pill status-new">ARCHIVED</span></td><td>${canManage ? `<button class="table-action" type="button" data-action="restore-product" data-id="${esc(item.id)}">RESTORE ↗</button>` : "VIEW ONLY"}</td></tr>`).join("");
   }
   function customerAccessRows(accounts) {
     if (!accounts.length) return `<tr><td class="empty-table" colspan="4">No registered customer accounts.</td></tr>`;
@@ -413,7 +430,7 @@
   function customersPanel(customers, customerAccounts = null, transactionScope = "live") {
     const rows = customers.length ? customers.map((item) => `<tr><td><strong>${esc(item.name)}</strong><small>${esc(item.email)}</small></td><td>${item.orderCount}</td><td>${money(item.lifetimeSpend)}</td><td>${date(item.lastOrder)}</td></tr>`).join("") : `<tr><td class="empty-table" colspan="4">Customer order history will appear here after the first order.</td></tr>`;
     const accountSection = customerAccounts ? `<section class="customer-access-panel"><div class="customer-access-heading"><div><div class="eyebrow">OWNER / ACCOUNT ACCESS</div><h3>REGISTERED CUSTOMER ACCOUNTS</h3><p>Record reported violations when applying restrictions. Temporary suspensions expire automatically; email notifications are not configured.</p></div><div class="customer-access-tools"><input type="search" data-customer-account-search aria-label="Search registered customer accounts" placeholder="Search name or email" /><span class="customer-account-count">${customerAccounts.length} ACCOUNTS</span></div></div><div class="table-scroll customer-access-table"><table><thead><tr><th>CUSTOMER ACCOUNT</th><th>ACCESS STATE</th><th>REPORTED VIOLATION / REASON</th><th>ACTIONS</th></tr></thead><tbody>${customerAccessRows(customerAccounts)}</tbody></table></div><p class="customer-search-empty" data-customer-search-empty hidden>No registered customer accounts match that search.</p><div class="panel-footnote">SUSPENDED CUSTOMERS CANNOT SIGN IN, SEND INQUIRIES OR PLACE GUEST ORDERS USING THEIR ACCOUNT EMAIL.</div></section>` : "";
-    return `<section class="dashboard-panel table-panel module-panel" id="customers"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">CUSTOMER DIRECTORY</div><h2>CUSTOMERS</h2></div></div><div class="table-scroll"><table><thead><tr><th>CUSTOMER</th><th>ORDERS</th><th>${transactionScope === "demo" ? "DEMO ORDER VALUE" : "ORDER VALUE"}</th><th>LAST ORDER</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">CUSTOMER DATA FROM NON-CANCELLED STORE ORDERS</div>${accountSection}</section>`;
+    return `<section class="dashboard-panel table-panel module-panel" id="customers"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">CUSTOMER DIRECTORY</div><h2>CUSTOMER</h2></div></div><div class="table-scroll"><table><thead><tr><th>CUSTOMER</th><th>ORDERS</th><th>${transactionScope === "demo" ? "DEMO ORDER VALUE" : "ORDER VALUE"}</th><th>LAST ORDER</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">CUSTOMER DATA FROM NON-CANCELLED STORE ORDERS</div>${accountSection}</section>`;
   }
   function stockPanel(movements) {
     const rows = movements.length ? movements.map((item) => `<tr><td>ST-${String(item.id).padStart(5,"0")}</td><td>${esc(item.productName)}<small>${esc(item.sku)}</small></td><td>${esc(item.movementType)}</td><td>${Number(item.quantityDelta) > 0 ? "+" : ""}${Number(item.quantityDelta)}</td><td>${date(item.createdAt)}</td></tr>`).join("") : `<tr><td class="empty-table" colspan="5">Stock receipts and sales will appear here.</td></tr>`;
@@ -421,7 +438,7 @@
   }
   function inquiryPanel(inquiries) {
     const rows = inquiries.length ? inquiries.map((item) => `<tr><td>${esc(item.name)}<small>${esc(item.email)}</small></td><td>${esc(item.subject)}<small>${esc(item.message)}</small></td><td>${date(item.createdAt)}</td><td><span class="status-pill status-${esc(item.status)}">${esc(item.status.toUpperCase())}</span></td><td><button class="table-action" type="button" data-action="reply-inquiry" data-id="${item.id}">REPLY ↗</button></td></tr>`).join("") : `<tr><td class="empty-table" colspan="5">No customer inquiries yet.</td></tr>`;
-    return `<section class="dashboard-panel table-panel module-panel" id="inquiries"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">CUSTOMER CARE</div><h2>INQUIRIES</h2></div><button class="panel-link" type="button" data-action="new-inquiry">NEW INQUIRY ↗</button></div><div class="table-scroll"><table><thead><tr><th>FROM</th><th>SUBJECT / MESSAGE</th><th>RECEIVED</th><th>STATUS</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">REPLIES ARE SAVED TO THE INQUIRY RECORD; EMAIL DELIVERY IS NOT CONFIGURED</div></section>`;
+    return `<section class="dashboard-panel table-panel module-panel" id="inquiries"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">CUSTOMER CARE</div><h2>CUSTOMER FEEDBACK</h2></div><button class="panel-link" type="button" data-action="new-inquiry">NEW INQUIRY ↗</button></div><div class="table-scroll"><table><thead><tr><th>FROM</th><th>SUBJECT / MESSAGE</th><th>RECEIVED</th><th>STATUS</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">REPLIES ARE SAVED TO THE INQUIRY RECORD; EMAIL DELIVERY IS NOT CONFIGURED</div></section>`;
   }
   function analyticsPanel() {
     const to = new Date().toISOString().slice(0, 10);
@@ -429,44 +446,54 @@
     return `<section class="dashboard-panel table-panel module-panel olap-module" id="analytics"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">OWNER / SALES DATA MART</div><h2>OLAP ANALYTICS</h2></div><div class="olap-actions"><button class="panel-link" type="button" data-action="refresh-olap">REFRESH DATA ↻</button><button class="panel-link" type="button" data-action="download-olap-report" disabled>DOWNLOAD CSV ↗</button></div></div><p class="olap-explainer">Explore order-line data by date, product, category, Seller or order status. This report reads current saved transactions and follows the selected Live or Demo view.</p><form class="olap-filter-form" data-olap-filter-form><label>FROM<input type="date" name="from" value="${from}" required /></label><label>TO<input type="date" name="to" value="${to}" required /></label><label>GROUP BY<select name="groupBy"><option value="month" selected>Month</option><option value="day">Day</option><option value="category">Category</option><option value="product">Product</option><option value="seller">Seller</option><option value="status">Order status</option></select></label><button type="submit" class="workspace-primary">RUN ANALYSIS <span>↗</span></button></form><p class="olap-refresh-status" data-olap-refresh-status role="status" aria-live="polite">Open this panel to load current transaction totals.</p><div class="olap-metrics" data-olap-metrics><p class="empty-table">OLAP metrics will appear after refresh.</p></div><div class="table-scroll olap-table-scroll"><table><thead><tr><th data-olap-group-heading>GROUP</th><th>ORDERS</th><th>CANCELLED</th><th>UNITS</th><th>GROSS ITEM VALUE</th></tr></thead><tbody data-olap-rows><tr><td colspan="5" class="empty-table">No analytics data loaded yet.</td></tr></tbody></table></div><div class="panel-footnote">GROSS MERCHANDISE VALUE EXCLUDES CANCELLED ORDERS AND DELIVERY FEES · COD IS DUE ON DELIVERY, NOT PAID ONLINE</div></section>`;
   }
   function staffPanel(data) {
-    const rows = data.staff.length ? data.staff.map((item) => `<tr><td><strong>${esc(item.name)}</strong></td><td>${esc(item.email)}</td><td>${esc(item.accountType)}</td><td><span class="status-pill ${item.active ? "status-done" : "status-new"}">${item.active ? "ACTIVE" : "DISABLED"}</span></td><td>${item.accountType === "seller" ? `<button class="table-action" type="button" data-action="reset-staff-password" data-id="${item.id}">RESET PASSWORD</button><button class="table-action" type="button" data-action="toggle-staff" data-id="${item.id}" data-active="${item.active}">${item.active ? "DISABLE" : "ENABLE"}</button>` : "—"}</td></tr>`).join("") : `<tr><td class="empty-table" colspan="5">No staff accounts.</td></tr>`;
-    return `<section class="dashboard-panel table-panel module-panel" id="staff"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">JACOH ACCESS</div><h2>STAFF</h2></div></div><div class="table-scroll"><table><thead><tr><th>NAME</th><th>EMAIL</th><th>ACCOUNT</th><th>ACCESS</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">INVITE SELLERS FROM THE SELLER ACCOUNTS SECTION ABOVE. SELLER ACCESS CAN BE DISABLED HERE.</div></section>`;
+    const rows = data.staff.length ? data.staff.map((item) => `<tr><td><strong>${esc(item.name)}</strong></td><td>${esc(item.email)}</td><td>${esc(item.accountType)}</td><td><span class="status-pill ${item.active ? "status-done" : "status-new"}">${item.active ? "ACTIVE" : "DISABLED"}</span></td><td>${item.accountType === "staff" ? `<button class="table-action" type="button" data-action="reset-staff-password" data-id="${item.id}">RESET PASSWORD</button><button class="table-action" type="button" data-action="toggle-staff" data-id="${item.id}" data-active="${item.active}">${item.active ? "DISABLE" : "ENABLE"}</button>` : "—"}</td></tr>`).join("") : `<tr><td class="empty-table" colspan="5">No staff accounts.</td></tr>`;
+    return `<section class="dashboard-panel table-panel module-panel" id="staff"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">JACOH ACCESS</div><h2>USERS</h2></div></div><div class="table-scroll"><table><thead><tr><th>NAME</th><th>EMAIL</th><th>ACCOUNT</th><th>ACCESS</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">CREATE STAFF FROM THE STAFF ACCOUNTS SECTION ABOVE. STAFF ACCESS CAN BE DISABLED HERE.</div></section>`;
   }
   function activityPanel(entries) {
     const rows = entries.length ? entries.map((item) => `<tr><td>${esc(item.event)}</td><td>${esc(item.actor || "System")}</td><td>${esc(item.details)}</td><td>${date(item.createdAt)}</td></tr>`).join("") : `<tr><td colspan="4" class="empty-table">Account, product, stock and order events will appear here.</td></tr>`;
-    return `<section class="dashboard-panel table-panel module-panel" id="activity"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">AUDIT TRAIL</div><h2>ACTIVITY LOGS</h2></div></div><div class="table-scroll"><table><thead><tr><th>EVENT</th><th>ACTOR</th><th>DETAIL</th><th>TIME</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">PERSISTENT OWNER AUDIT RECORDS</div></section>`;
+    return `<section class="dashboard-panel table-panel module-panel" id="activity"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">AUDIT TRAIL</div><h2>ACTIVITY</h2></div></div><div class="table-scroll"><table><thead><tr><th>EVENT</th><th>ACTOR</th><th>DETAIL</th><th>TIME</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">PERSISTENT OWNER AUDIT RECORDS</div></section>`;
   }
   function sellerPanel(sellers) {
-    const rows = sellers.length ? sellers.map((item) => `<tr><td><div class="seller-cell"><span class="seller-monogram">${esc(item.name.slice(0,2).toUpperCase())}</span><div><strong>${esc(item.name)}</strong><small>${esc(item.email)}</small></div></div></td><td>${item.products}</td><td>${item.orders}</td><td><strong>${money(item.sales)}</strong></td><td><span class="status-pill ${item.active ? "status-done" : "status-new"}">${item.active ? "ACTIVE" : "DISABLED"}</span></td></tr>`).join("") : `<tr><td colspan="5" class="empty-table">No seller accounts.</td></tr>`;
-    return `<section class="dashboard-panel table-panel" id="team"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">THE PEOPLE BEHIND THE PIECES</div><h2>SELLER ACCOUNTS</h2></div><button class="panel-link" type="button" data-action="invite-staff">INVITE SELLER ↗</button></div><div class="table-scroll"><table><thead><tr><th>SELLER</th><th>PIECES</th><th>ORDERS</th><th>SALES</th><th>STATE</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">USE STAFF BELOW TO RESET PASSWORDS OR CHANGE ACCESS.</div></section>`;
+    const rows = sellers.length ? sellers.map((item) => `<tr><td><div class="seller-cell"><span class="seller-monogram">${esc(item.name.slice(0,2).toUpperCase())}</span><div><strong>${esc(item.name)}</strong><small>${esc(item.email)}</small></div></div></td><td>${item.products}</td><td>${item.orders}</td><td><strong>${money(item.sales)}</strong></td><td><span class="status-pill ${item.active ? "status-done" : "status-new"}">${item.active ? "ACTIVE" : "DISABLED"}</span></td></tr>`).join("") : `<tr><td colspan="5" class="empty-table">No staff accounts.</td></tr>`;
+    return `<section class="dashboard-panel table-panel" id="team"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">THE PEOPLE BEHIND THE PIECES</div><h2>STAFF ACCOUNTS</h2></div><button class="panel-link" type="button" data-action="invite-staff">CREATE STAFF ↗</button></div><div class="table-scroll"><table><thead><tr><th>STAFF</th><th>PIECES</th><th>ORDERS</th><th>SALES</th><th>STATE</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">USE USERS BELOW TO RESET PASSWORDS OR CHANGE ACCESS.</div></section>`;
   }
+
+  function placeholderPanels(access) {
+    return access.menu.filter(item => item.placeholder).map(item => `<section class="dashboard-panel table-panel module-panel" id="${esc(item.id)}"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">JACOH / OPERATIONS</div><h2>${esc(item.label)}</h2></div></div><p class="empty-table">${esc(item.placeholder)}</p></section>`).join("");
+  }
+  function profilePanel(profile) {
+    return `<section class="dashboard-panel table-panel module-panel" id="profile"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">MY ACCOUNT</div><h2>MY PROFILE</h2></div><button class="panel-link" type="button" data-action="change-password">PASSWORD ↗</button></div><div class="table-scroll"><table><tbody><tr><th>NAME</th><td>${esc(profile.name)}</td></tr><tr><th>EMAIL</th><td>${esc(profile.email)}</td></tr><tr><th>ROLE</th><td>${esc(profile.role)}</td></tr></tbody></table></div></section>`;
+  }
+
   function dashboard(data) {
     const isOwner = data.user.accountType === "owner";
     root.dataset.workspaceRole = data.user.accountType;
     root.dataset.workspaceName = data.user.name;
-    const nav = isOwner ? [["overview","Dashboard","▥"],["inventory","Inventory","⬡"],["orders","Orders","▤"],["customers","Customers","♙"],["staff","Staff","♧"],["stock-records","Stock Records","▧"],["inquiries","Inquiries","▱"],["activity","Activity Logs","☷"],["analytics","OLAP Analytics","◫"],["reports","Reports","⌁"]] : [["overview","Dashboard","▥"],["inventory","Inventory","⬡"],["orders","Orders","▤"],["customers","Customers","♙"],["stock-records","Stock Records","▧"],["inquiries","Inquiries","▱"],["reports","Reports","⌁"]];
+    const nav = data.access.menu;
     const metric = data.metrics;
     const isDemo = data.transactionScope === "demo";
     const low = data.lowStock;
-    const navLinks = nav.map(([id,label,mark],index) => `<a class="workspace-nav-link ${index===0?"active":""}" href="#${id}" data-workspace-nav="${id}" data-workspace-label="${label}" ${index===0?'aria-current="page"':""}>${icon(mark)}<span>${label}</span></a>`).join("");
+    const navLinks = nav.map(({id,label,mark},index) => `<a class="workspace-nav-link ${index===0?"active":""}" href="#${id}" data-workspace-nav="${id}" data-workspace-label="${label}" ${index===0?'aria-current="page"':""}>${icon(mark)}<span>${label}</span></a>`).join("");
     const topProducts = data.topProducts.length ? data.topProducts.map((item,index) => `<div class="stock-alert"><span class="alert-number">${String(index+1).padStart(2,"0")}</span><div><strong>${esc(item.name)}</strong><small>${item.unitsOrdered} units ordered</small></div></div>`).join("") : `<p class="empty-table">Top products appear after the first orders.</p>`;
     const lowStockRows = low.length ? low.slice(0,8).map((item) => `<div class="inventory-item"><img src="${esc(item.image)}" alt=""/><div><strong>${esc(item.name)}</strong><small>${esc(item.sku)} · ${item.stock} units left</small></div><span class="inventory-level"><i style="width:${Math.max(12,Math.min(100,item.stock*6))}%"></i></span></div>`).join("") : `<p class="empty-table">All active products are above the low-stock threshold.</p>`;
     const ownerModules = isOwner ? `${sellerPanel(data.sellers)}${staffPanel(data)}${activityPanel(data.activity)}${analyticsPanel()}` : "";
-    return `<div class="workspace-layout"><aside class="workspace-sidebar">${logo()}<div class="workspace-role-label">${isOwner?"ADMIN PORTAL":"SELLER PORTAL"}<span class="preview-tag">LIVE</span></div><div class="workspace-nav-label">${isOwner?"ADMIN TOOLS":"SELLER TOOLS"}</div><nav class="workspace-nav" aria-label="${isOwner?"Admin":"Seller"} navigation">${navLinks}</nav><div class="sidebar-spacer"></div><div class="workspace-help"><span>J</span><div><strong>${esc(data.user.name)}</strong><small>${esc(data.user.email)}</small></div><b>↗</b></div><button class="sidebar-store-link" type="button" data-action="logout">← SIGN OUT</button></aside>
-      <div class="workspace-main"><header class="workspace-topbar"><div class="workspace-crumb"><span>JACOH /</span> ${isOwner?"ADMIN PORTAL":"SELLER PORTAL"}</div><div class="workspace-top-actions"><span class="sample-data-label"><i></i> LIVE DATABASE CONNECTION</span><button class="workspace-account-link" type="button" data-action="change-password">PASSWORD</button><button class="workspace-avatar" type="button" data-action="logout" aria-label="Sign out">${esc(data.user.name.split(/\s+/).map((x)=>x[0]).join("").slice(0,2).toUpperCase())}</button></div></header>
-      <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"SELLER"}</div><h1>DASHBOARD</h1><p>${isOwner?"Your store activity at a glance.":`${esc(data.user.name)} · your seller workspace.`}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div class="transaction-sync-tools"><label>TRANSACTIONS <select data-transaction-scope aria-label="Choose live or demo transactions"><option value="live"${isDemo ? "" : " selected"}>Live &amp; cash on delivery</option><option value="demo"${isDemo ? " selected" : ""}>Demo / test payments</option></select></label><button class="panel-link" type="button" data-action="refresh-dashboard">REFRESH ↻</button><span data-sync-status role="status">Updated ${esc(dateTime(data.generatedAt))} · auto refresh every 15 seconds</span><p>${isDemo ? "DEMO DATA — simulated payments only. No real money collected." : "LIVE DATA — confirmed online payments and cash-on-delivery orders. Test payments are shown in the Demo view."}</p></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>
-      <section class="metric-grid" aria-label="Live business metrics">${statCard(isDemo ? "DEMO ORDER VALUE" : "ORDER VALUE",money(metric.grossSales),isDemo ? "Simulated payments · not revenue" : "Confirmed online payments / COD due","₱")}${statCard("ORDERS",metric.orders,isDemo ? "Confirmed demo orders" : "Confirmed online / COD orders","↗")}${statCard("CUSTOMERS",metric.customers,"Customers with orders","♙")}${statCard("INQUIRIES",metric.inquiries,"Awaiting resolution","!")}</section>
-      <div class="dashboard-grid dashboard-grid-main"><section class="dashboard-panel sales-panel" id="reports"><div class="panel-heading"><div><div class="eyebrow">ORDER VALUE OVERVIEW</div><h2>${isDemo ? "Demo transactions" : "Online &amp; COD performance"}</h2></div><button type="button" class="panel-link" data-action="download-report">DOWNLOAD CSV ↗</button></div><div class="sales-total"><strong>${money(metric.grossSales)}</strong></div>${chartMarkup(data.dailyRevenue)}<div class="chart-foot"><span>LAST 30 DAYS AVAILABLE IN CSV</span><span>${isDemo ? "DEMO VALUE · NO REAL PAYMENT" : "ONLINE PAID / COD DUE"}</span><span>PHP</span></div></section><section class="dashboard-panel quick-panel"><div class="panel-heading"><div><div class="eyebrow">TOP ORDERED PRODUCTS</div><h2>By order quantity</h2></div><a href="#orders" class="panel-link">VIEW ORDERS ↗</a></div>${topProducts}</section></div>
-      <section class="dashboard-panel table-panel" id="orders"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">${isOwner?"ADMIN / STORE ACTIVITY":"SELLER / STORE ACTIVITY"}</div><h2>RECENT ORDERS</h2></div><div class="table-tools"><input type="search" data-dashboard-search placeholder="Search orders" aria-label="Search orders" /></div></div><div class="order-filters" role="group" aria-label="Filter orders"><button class="active" type="button" data-order-filter="all">ALL</button><button type="button" data-order-filter="to_pack">TO PACK</button><button type="button" data-order-filter="processing">PROCESSING</button><button type="button" data-order-filter="completed">COMPLETED</button></div><div class="table-scroll"><table><thead><tr><th>ORDER</th><th>PIECE</th><th>CUSTOMER</th><th>TOTAL</th><th>STATUS</th><th>UPDATE</th></tr></thead><tbody>${orderRows(data.orders)}</tbody></table></div><div class="panel-footnote">ORDERS AND INVENTORY UPDATE LIVE</div></section>
-      <div class="dashboard-grid dashboard-grid-secondary"><section class="dashboard-panel table-panel active-products-panel" id="products"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">ACTIVE LISTINGS</div><h2>PRODUCTS</h2></div><button class="panel-link" type="button" data-action="add-product">ADD PRODUCT ↗</button></div><div class="table-scroll"><table><thead><tr><th>PIECE</th><th>PRICE</th><th>ON HAND</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${productRows(data.products)}</tbody></table></div><div class="panel-footnote">PRODUCT RECORDS AND STOCK ARE SAVED IN THE DATABASE</div></section></div>
-      ${isOwner?`<section class="dashboard-panel table-panel owner-inventory" id="inventory"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">NETWORK-WIDE STOCK</div><h2>INVENTORY WATCH</h2></div><button class="panel-link" type="button" data-action="restock-pick">RECEIVE STOCK ↗</button></div><div class="inventory-list">${lowStockRows}</div></section>`:""}
-      <section class="dashboard-panel table-panel module-panel" id="archived-products"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">INVENTORY / ARCHIVE</div><h2>ARCHIVED PRODUCTS</h2></div></div><div class="table-scroll"><table><thead><tr><th>PIECE</th><th>PRICE</th><th>ON HAND</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${archivedProductRows(data.archivedProducts || [])}</tbody></table></div><div class="panel-footnote">RESTORING A PRODUCT MAKES IT ACTIVE IN THE STOREFRONT AGAIN.</div></section>
-      ${customersPanel(data.customers, isOwner ? (data.customerAccounts || []) : null, data.transactionScope)}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}${ownerModules}
+    return `<div class="workspace-layout"><aside class="workspace-sidebar">${logo()}<div class="workspace-role-label">${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}<span class="preview-tag">LIVE</span></div><div class="workspace-nav-label">${isOwner?"ADMIN TOOLS":"STAFF TOOLS"}</div><nav class="workspace-nav" aria-label="${isOwner?"Admin":"Staff"} navigation">${navLinks}</nav><div class="sidebar-spacer"></div><div class="workspace-help"><span>J</span><div><strong>${esc(data.user.name)}</strong><small>${esc(data.user.email)}</small></div><b>↗</b></div><button class="sidebar-store-link" type="button" data-action="logout">← SIGN OUT</button></aside>
+      <div class="workspace-main"><header class="workspace-topbar"><div class="workspace-crumb"><span>JACOH /</span> ${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}</div><div class="workspace-top-actions"><span class="sample-data-label"><i></i> LIVE DATABASE CONNECTION</span><button class="workspace-account-link" type="button" data-action="change-password">PASSWORD</button><button class="workspace-avatar" type="button" data-action="profile" aria-label="My profile" title="My profile">${esc(data.user.name.split(/\s+/).map((x)=>x[0]).join("").slice(0,2).toUpperCase())}</button></div></header>
+      <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"STAFF"}</div><h1>DASHBOARD</h1><p>${isOwner?"Your store activity at a glance.":`${esc(data.user.name)} · your staff workspace.`}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div class="transaction-sync-tools"><label>TRANSACTIONS <select data-transaction-scope aria-label="Choose live or demo transactions"><option value="live"${isDemo ? "" : " selected"}>Live &amp; cash on delivery</option><option value="demo"${isDemo ? " selected" : ""}>Demo / test payments</option></select></label><button class="panel-link" type="button" data-action="refresh-dashboard">REFRESH ↻</button><span data-sync-status role="status">Updated ${esc(dateTime(data.generatedAt))} · auto refresh every 15 seconds</span><p>${isDemo ? "DEMO DATA — simulated payments only. No real money collected." : "LIVE DATA — confirmed online payments and cash-on-delivery orders. Test payments are shown in the Demo view."}</p></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>
+      <section class="metric-grid" aria-label="Live business metrics">${statCard(isDemo ? "DEMO ORDER VALUE" : "ORDER VALUE",money(metric.grossSales),isDemo ? "Simulated payments · not revenue" : "Confirmed online payments / COD due","₱")}${statCard("ORDERS",metric.orders,isDemo ? "Confirmed demo orders" : "Confirmed online / COD orders","↗")}${statCard("CUSTOMERS",metric.customers,"Customers with orders","♙")}${isOwner ? statCard("INQUIRIES",metric.inquiries,"Awaiting resolution","!") : statCard("PRODUCTS",data.products.length,"Active listings","⬡")}</section>
+      ${isOwner ? `<div class="dashboard-grid dashboard-grid-main"><section class="dashboard-panel sales-panel" id="reports"><div class="panel-heading"><div><div class="eyebrow">ORDER VALUE OVERVIEW</div><h2>${isDemo ? "Demo transactions" : "Online &amp; COD performance"}</h2></div><button type="button" class="panel-link" data-action="download-report">DOWNLOAD CSV ↗</button></div><div class="sales-total"><strong>${money(metric.grossSales)}</strong></div>${chartMarkup(data.dailyRevenue)}<div class="chart-foot"><span>LAST 30 DAYS AVAILABLE IN CSV</span><span>${isDemo ? "DEMO VALUE · NO REAL PAYMENT" : "ONLINE PAID / COD DUE"}</span><span>PHP</span></div></section><section class="dashboard-panel quick-panel"><div class="panel-heading"><div><div class="eyebrow">TOP ORDERED PRODUCTS</div><h2>By order quantity</h2></div><a href="#orders" class="panel-link">VIEW ORDERS ↗</a></div>${topProducts}</section></div>` : ""}
+      <section class="dashboard-panel table-panel" id="orders"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">${isOwner?"ADMIN / STORE ACTIVITY":"STAFF / STORE ACTIVITY"}</div><h2>RECENT ORDERS</h2></div><div class="table-tools"><input type="search" data-dashboard-search placeholder="Search orders" aria-label="Search orders" /></div></div><div class="order-filters" role="group" aria-label="Filter orders"><button class="active" type="button" data-order-filter="all">ALL</button><button type="button" data-order-filter="to_pack">TO PACK</button><button type="button" data-order-filter="processing">PROCESSING</button><button type="button" data-order-filter="completed">COMPLETED</button></div><div class="table-scroll"><table><thead><tr><th>ORDER</th><th>PIECE</th><th>CUSTOMER</th><th>TOTAL</th><th>STATUS</th><th>UPDATE</th></tr></thead><tbody>${orderRows(data.orders)}</tbody></table></div><div class="panel-footnote">ORDERS AND INVENTORY UPDATE LIVE</div></section>
+      <div class="dashboard-grid dashboard-grid-secondary"><section class="dashboard-panel table-panel active-products-panel" id="products"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">ACTIVE LISTINGS</div><h2>PRODUCTS</h2></div>${data.access.canManageProducts ? `<button class="panel-link" type="button" data-action="add-product">ADD PRODUCT ↗</button>` : ""}</div><div class="table-scroll"><table><thead><tr><th>PIECE</th><th>PRICE</th><th>ON HAND</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${productRows(data.products, data.access.canManageProducts)}</tbody></table></div><div class="panel-footnote">PRODUCT RECORDS AND STOCK ARE SAVED IN THE DATABASE</div></section></div>
+      ${`<section class="dashboard-panel table-panel owner-inventory" id="inventory"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">NETWORK-WIDE STOCK</div><h2>INVENTORY WATCH</h2></div>${data.access.canManageProducts ? `<button class="panel-link" type="button" data-action="restock-pick">RECEIVE STOCK ↗</button>` : ""}</div><div class="inventory-list">${lowStockRows}</div></section>`}
+      <section class="dashboard-panel table-panel module-panel" id="archived-products"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">INVENTORY / ARCHIVE</div><h2>ARCHIVED PRODUCTS</h2></div></div><div class="table-scroll"><table><thead><tr><th>PIECE</th><th>PRICE</th><th>ON HAND</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${archivedProductRows(data.archivedProducts || [], data.access.canManageProducts)}</tbody></table></div><div class="panel-footnote">RESTORING A PRODUCT MAKES IT ACTIVE IN THE STOREFRONT AGAIN.</div></section>
+      ${isOwner ? `${customersPanel(data.customers, data.customerAccounts || [], data.transactionScope)}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${placeholderPanels(data.access)}${profilePanel(data.access.profile)}
       <footer class="workspace-footer"><span>JACOH / OPERATIONS</span><span>LIVE DATABASE · ${esc(data.user.accountType.toUpperCase())} ACCOUNT</span><a href="/">BACK TO SHOP ↑</a></footer></main></div></div>`;
   }
 
   async function route() {
-    const pathname = window.location.pathname.replace(/\/+$/, "") || "/";
+    const rawPath = window.location.pathname.replace(/\/+$/, "") || "/";
+    const adminPath = rawPath.match(/^\/(owner|seller|staff)(?:\/(.*))?$/);
+    const pathname = adminPath ? "/" + adminPath[1] : rawPath;
     const title = titles[pathname];
     if (!title) { document.body.classList.remove("portal-active"); root.hidden = true; return; }
     document.body.classList.add("portal-active"); root.hidden = false; document.title = title;
@@ -488,14 +515,17 @@
     }
     root.innerHTML = `<main class="auth-layout"><section class="auth-panel"><div class="auth-card"><h2>LOADING WORKSPACE</h2><p>Checking your account…</p></div></section></main>`;
     try {
-      const session = await api.request("/api/auth/me");
-      const expected = pathname === "/owner" ? "owner" : "seller";
-      if (session.user.accountType !== expected) { window.location.replace(session.user.accountType === "owner" ? "/owner" : session.user.accountType === "seller" ? "/seller" : "/"); return; }
+      const { access } = await api.request("/api/admin/access");
+      if (pathname !== access.home && pathname !== "/seller") { window.location.replace(access.home + "?access=denied#overview"); return; }
       const data = await api.request(dashboardPath());
       transactionScope = data.transactionScope;
       dashboardData = data;
       root.innerHTML = dashboard(data);
-      selectWorkspacePanel(location.hash.slice(1) || "overview");
+      selectWorkspacePanel(location.hash.slice(1) || adminPath?.[2] || "overview");
+      if (new URLSearchParams(location.search).get("access") === "denied") {
+        history.replaceState(null, "", data.access.home + "#overview");
+        notify("Access denied", "workspace-message");
+      }
     } catch (error) {
       if (error.status === 401) { window.location.replace("/sign-in"); return; }
       root.innerHTML = `<main class="auth-layout"><section class="auth-panel"><div class="auth-card"><h2>WORKSPACE UNAVAILABLE</h2><p>${esc(error.message)}</p><a class="auth-submit" href="/sign-in">RETURN TO SIGN IN</a></div></section></main>`;
@@ -611,6 +641,7 @@
     const form = event.target.closest("[data-workspace-form]");
     if (!form) return;
     event.preventDefault(); if (!form.reportValidity()) return;
+    if (!dashboardData?.access.forms.includes(form.dataset.workspaceForm)) { selectWorkspacePanel("overview", true); notify("Access denied", "workspace-message"); return; }
     const submit = form.querySelector('[type="submit"]'); if (submit) submit.disabled = true;
     const values = Object.fromEntries(new FormData(form).entries());
     try {
@@ -643,7 +674,7 @@
       if (form.dataset.workspaceForm === "invite") {
         const created = await api.request("/api/staff", { method: "POST", body: JSON.stringify({ name: values.name, email: values.email }) });
         showOneTimeCredentials(created);
-        await refreshDashboard("Seller account created.", "staff"); showOneTimeCredentials(created); return;
+        await refreshDashboard("Staff account created.", "staff"); showOneTimeCredentials(created); return;
       }
       if (form.dataset.workspaceForm === "inquiry-reply") {
         await api.request(`/api/inquiries/${encodeURIComponent(form.dataset.recordId)}`, { method: "PATCH", body: JSON.stringify({ response: values.response, status: values.status }) });
@@ -665,7 +696,9 @@
   root.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-action]"); if (!button) return;
     const action = button.dataset.action;
+    if (dashboardData && !dashboardData.access.actions.includes(action)) { selectWorkspacePanel("overview", true); notify("Access denied", "workspace-message"); return; }
     try {
+      if (action === "profile") { selectWorkspacePanel("profile", true); return; }
       if (action === "logout") { await api.request("/api/auth/logout", { method: "POST", body: "{}" }); window.location.assign("/"); return; }
       if (action === "refresh-dashboard") { await refreshDashboard("Transaction data refreshed."); return; }
       if (action === "jump-orders") { selectWorkspacePanel("orders", true); return; }
@@ -691,15 +724,15 @@
       if (action === "change-password") { openPasswordForm(); return; }
       if (action === "invite-staff") { openInviteForm(); return; }
       if (action === "reset-staff-password") {
-        if (!window.confirm("Replace this seller's password and revoke their active sessions? Their current access will stop immediately.")) return;
+        if (!window.confirm("Replace this staff member's password and revoke their active sessions? Their current access will stop immediately.")) return;
         const reset = await api.request(`/api/staff/${button.dataset.id}/reset-password`, { method: "POST", body: "{}" });
-        showOneTimeCredentials(reset, "SELLER PASSWORD RESET");
-        await refreshDashboard("Seller password reset. Save the one-time password securely.", "staff"); showOneTimeCredentials(reset, "SELLER PASSWORD RESET"); return;
+        showOneTimeCredentials(reset, "STAFF PASSWORD RESET");
+        await refreshDashboard("Staff password reset. Save the one-time password securely.", "staff"); showOneTimeCredentials(reset, "STAFF PASSWORD RESET"); return;
       }
       if (action === "toggle-staff") {
         const enabled = button.dataset.active !== "true";
-        if (!window.confirm(`${enabled ? "Enable" : "Disable"} this seller account? ${enabled ? "" : "Their active sessions will be revoked."}`)) return;
-        await api.request(`/api/staff/${button.dataset.id}`, { method: "PATCH", body: JSON.stringify({ active: enabled }) }); await refreshDashboard(enabled ? "Seller account enabled." : "Seller account disabled."); return;
+        if (!window.confirm(`${enabled ? "Enable" : "Disable"} this staff account? ${enabled ? "" : "Their active sessions will be revoked."}`)) return;
+        await api.request(`/api/staff/${button.dataset.id}`, { method: "PATCH", body: JSON.stringify({ active: enabled }) }); await refreshDashboard(enabled ? "Staff account enabled." : "Staff account disabled."); return;
       }
       if (action === "suspend-customer") { openCustomerSuspension(button.dataset.id); return; }
       if (action === "enable-customer" || action === "clear-expired-suspension") {
@@ -765,6 +798,7 @@
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) void refreshDashboard(null, null, { background: true });
   });
+  window.addEventListener("hashchange", () => { if (dashboardData) selectWorkspacePanel(location.hash.slice(1) || "overview"); });
   window.addEventListener("popstate", route);
   route();
 })();

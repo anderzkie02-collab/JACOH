@@ -6,6 +6,7 @@ const {
   currentUser, startSession, endSession, activity, requireUser, randomToken, digest, clearCookie, SESSION_COOKIE, expiryDate
 } = require("./security");
 const paymongo = require("./paymongo");
+const { roleOf, workspaceAccess, canCallAdminApi } = require("../db/admin-access");
 const { phoneNumber, deliveryAddress } = require("./customer-address");
 
 const freeDelivery = 3500;
@@ -154,7 +155,7 @@ function productInput(body, stockDefault) {
 }
 
 // Owner and all staff (seller) accounts work as one team and see the same store data.
-const sharesStoreData = (user) => user.account_type === "owner" || user.account_type === "seller";
+const sharesStoreData = (user) => Boolean(roleOf(user));
 
 function addMonthsUTC(date, months) {
   const result = new Date(date.getTime()); const day = result.getUTCDate();
@@ -227,14 +228,16 @@ async function scopedOrderRows(pool, user, limit = 100, transactionScope = null)
 }
 
 async function dashboard(pool, user, transactionScope = "live") {
-  const ownerAccess = sharesStoreData(user); // true for owner and staff: team-wide data
+  const ownerAccess = sharesStoreData(user); // team-wide operational data
+  const access = workspaceAccess(user);
+  const privateAccess = access?.role === "owner";
   const sellerParam = ownerAccess ? [] : [user.id];
   const salesScope = ownerAccess ? "" : " AND EXISTS (SELECT 1 FROM order_items x WHERE x.order_id=o.id AND x.seller_id=?)";
   const [metricRows] = ownerAccess
     ? await pool.execute(`SELECT COALESCE(SUM(o.total),0) gross_sales,COUNT(*) orders FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)}`)
     : await pool.execute(`SELECT COALESCE(SUM(i.unit_price*i.quantity),0) gross_sales,COUNT(DISTINCT o.id) orders FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} AND i.seller_id=?`, sellerParam);
   const [customerRows] = await pool.execute(`SELECT COUNT(DISTINCT o.customer_id) customers FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)}${salesScope}`, sellerParam);
-  const [inquiryRows] = await pool.execute(`SELECT COUNT(*) inquiries FROM inquiries WHERE status<>'resolved'${ownerAccess ? "" : " AND seller_id=?"}`, ownerAccess ? [] : [user.id]);
+  const [inquiryRows] = privateAccess ? await pool.execute(`SELECT COUNT(*) inquiries FROM inquiries WHERE status<>'resolved'${ownerAccess ? "" : " AND seller_id=?"}`, ownerAccess ? [] : [user.id]) : [[{ inquiries: 0 }]];
   const [products] = await pool.execute(
     `SELECT p.id,p.seller_id sellerId,p.sku,p.name,p.description,p.category,p.color,p.price,p.image,p.sizes,p.colors,p.stock,p.active
      FROM products p WHERE p.active=1 ORDER BY p.created_at,p.id`
@@ -246,29 +249,29 @@ async function dashboard(pool, user, transactionScope = "live") {
   );
   const archivedProducts = archivedRows.map((item) => ({ ...item, sellerId: Number(item.sellerId), price: Number(item.price), stock: Number(item.stock), active: Boolean(item.active), sizes: parsed(item.sizes), colors: parsed(item.colors) }));
   const orders = await scopedOrderRows(pool, user, 100, transactionScope);
-  const [customers] = await pool.execute(ownerAccess
+  const [customers] = privateAccess ? await pool.execute(ownerAccess
     ? `SELECT c.id,c.full_name name,c.email,c.phone,COUNT(DISTINCT o.id) orderCount,COALESCE(SUM(o.total),0) lifetimeSpend,MAX(o.created_at) lastOrder
        FROM customers c JOIN orders o ON o.customer_id=c.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`
     : `SELECT c.id,c.full_name name,c.email,c.phone,COUNT(DISTINCT o.id) orderCount,COALESCE(SUM(ci.unit_price*ci.quantity),0) lifetimeSpend,MAX(o.created_at) lastOrder
        FROM customers c JOIN orders o ON o.customer_id=c.id JOIN order_items ci ON ci.order_id=o.id AND ci.seller_id=?
-       WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`, sellerParam);
-  const [movements] = await pool.execute(
+       WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`, sellerParam) : [[]];
+  const [movements] = privateAccess ? await pool.execute(
     `SELECT m.id,m.product_id productId,p.name productName,p.sku,m.movement_type movementType,m.quantity_delta quantityDelta,m.reference_id referenceId,m.created_at createdAt
      FROM stock_movements m JOIN products p ON p.id=m.product_id ORDER BY m.created_at DESC LIMIT 100`
-  );
-  const [inquiries] = await pool.execute(`SELECT id,customer_name name,customer_email email,subject,message,status,response,created_at createdAt FROM inquiries WHERE 1=1${ownerAccess ? "" : " AND seller_id=?"} ORDER BY created_at DESC LIMIT 100`, ownerAccess ? [] : [user.id]);
-  const [topProducts] = await pool.execute(
+  ) : [[]];
+  const [inquiries] = privateAccess ? await pool.execute(`SELECT id,customer_name name,customer_email email,subject,message,status,response,created_at createdAt FROM inquiries WHERE 1=1${ownerAccess ? "" : " AND seller_id=?"} ORDER BY created_at DESC LIMIT 100`, ownerAccess ? [] : [user.id]) : [[]];
+  const [topProducts] = privateAccess ? await pool.execute(
     `SELECT i.product_id productId,i.item_name name,SUM(i.quantity) unitsOrdered FROM order_items i JOIN orders o ON o.id=i.order_id
      WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)}${ownerAccess ? "" : " AND i.seller_id=?"}
      GROUP BY i.product_id,i.item_name ORDER BY unitsOrdered DESC LIMIT 5`, ownerAccess ? [] : [user.id]
-  );
-  const [dailyRevenue] = await pool.execute(ownerAccess
+  ) : [[]];
+  const [dailyRevenue] = privateAccess ? await pool.execute(ownerAccess
     ? `SELECT DATE(o.created_at) AS day,SUM(o.total) revenue FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} AND o.created_at>=(CURRENT_DATE-29) GROUP BY DATE(o.created_at) ORDER BY day`
-    : `SELECT DATE(o.created_at) AS day,SUM(i.unit_price*i.quantity) revenue FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} AND o.created_at>=(CURRENT_DATE-29) AND i.seller_id=? GROUP BY DATE(o.created_at) ORDER BY day`, sellerParam);
+    : `SELECT DATE(o.created_at) AS day,SUM(i.unit_price*i.quantity) revenue FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} AND o.created_at>=(CURRENT_DATE-29) AND i.seller_id=? GROUP BY DATE(o.created_at) ORDER BY day`, sellerParam) : [[]];
   let staff = []; let sellers = []; let customerAccounts = []; let activityRows = [];
   if (user.account_type === "owner") {
     const [users] = await pool.execute("SELECT id,email,full_name name,account_type accountType,active,created_at createdAt FROM users WHERE account_type IN ('owner','seller') ORDER BY account_type,email");
-    staff = users.map((row) => ({ ...row, id: Number(row.id), active: Boolean(row.active) }));
+    staff = users.map((row) => ({ ...row, accountType: roleOf(row.accountType), id: Number(row.id), active: Boolean(row.active) }));
     const [sellerRows] = await pool.execute(
       `SELECT u.id,u.email,u.full_name name,u.active,
          (SELECT COUNT(*) FROM products p WHERE p.seller_id=u.id AND p.active=1) products,
@@ -296,7 +299,8 @@ async function dashboard(pool, user, transactionScope = "live") {
   return {
     transactionScope,
     generatedAt: new Date().toISOString(),
-    user: safeUser(user),
+    user: { ...safeUser(user), accountType: access.role },
+    access,
     metrics: { grossSales: Number(metricRows[0].gross_sales), orders: Number(metricRows[0].orders), customers: Number(customerRows[0].customers), inquiries: Number(inquiryRows[0].inquiries) },
     products: cleanProducts, archivedProducts, lowStock: cleanProducts.filter((product) => product.stock < 10), orders,
     customers: customers.map((row) => ({ ...row, id: Number(row.id), orderCount: Number(row.orderCount), lifetimeSpend: Number(row.lifetimeSpend) })),
@@ -812,6 +816,7 @@ async function dispatchApi(request, response, url, pool) {
     const subject = text(body.subject, 180, "Subject"); const message = text(body.message, 4000, "Message");
     const signedIn = await currentUser(request, pool);
     if (!signedIn) return fail(response, 401, "Sign in to send an inquiry and follow its replies.", "authentication_required");
+    if (roleOf(signedIn) === "staff") return fail(response, 403, "Access denied", "access_denied");
     if (signedIn?.account_type === "customer" && signedIn.email !== address) return fail(response, 403, "Use the email address on your customer account.", "customer_email_mismatch");
     const name = signedIn?.account_type === "customer" ? signedIn.full_name : submittedName;
     const productId = body.productId ? text(body.productId, 64, "Product") : "";
@@ -1086,6 +1091,9 @@ async function dispatchApi(request, response, url, pool) {
 
   const user = await requireUser(request, response, pool);
   if (!user) return true;
+  if (!canCallAdminApi(user, method, route)) return fail(response, 403, "Access denied", "access_denied");
+  if (method === "GET" && route === "/api/admin/access") return json(response, 200, { access: workspaceAccess(user) });
+  if (method === "GET" && route === "/api/admin/profile") return json(response, 200, { profile: workspaceAccess(user).profile });
   if (method === "POST" && route === "/api/uploads/product-image") {
     const buffer = await readBuffer(request, 2 * 1024 * 1024);
     const mime = imageKind(buffer);
@@ -1191,7 +1199,7 @@ async function dispatchApi(request, response, url, pool) {
     const sellerId = user.account_type === "owner" ? Number(body.sellerId || user.id) : Number(user.id);
     if (!Number.isSafeInteger(sellerId) || sellerId < 1) return fail(response, 400, "Select a valid seller account.", "invalid_seller");
     const [owners] = await pool.execute("SELECT id FROM users WHERE id=? AND account_type IN ('owner','seller') AND active=1 LIMIT 1", [sellerId]);
-    if (!owners.length) return fail(response, 400, "Seller account not found.", "invalid_seller");
+    if (!owners.length) return fail(response, 400, "Staff account not found.", "invalid_seller");
     const id = text(body.id || item.sku.toLowerCase().replace(/[^a-z0-9-]/g, "-"), 64, "Product ID");
     if (!/^[a-z0-9-]+$/i.test(id)) return fail(response, 400, "Product ID may contain only letters, numbers and hyphens.", "invalid_product_id");
     try {
@@ -1255,7 +1263,7 @@ async function dispatchApi(request, response, url, pool) {
       const hash = await bcrypt.hash(temporaryPassword, 12);
       const [result] = await pool.execute("INSERT INTO users (email,full_name,password_hash,account_type) VALUES (?,?,?,'seller')", [address,name,hash]);
       await activity(pool, user.id, "seller.created", address);
-      return json(response, 201, { id: Number(result.insertId), name, email: address, temporaryPassword, accountType: "seller" });
+      return json(response, 201, { id: Number(result.insertId), name, email: address, temporaryPassword, accountType: "staff" });
     } catch (error) { if (error.code === "ER_DUP_ENTRY") return fail(response, 409, "An account with that email already exists.", "email_in_use"); throw error; }
   }
   const staffRoute = route.match(/^\/api\/staff\/(\d+)$/);
@@ -1263,7 +1271,7 @@ async function dispatchApi(request, response, url, pool) {
     if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
     const body = await readJson(request); const active = body.active === true;
     const [rows] = await pool.execute("SELECT email FROM users WHERE id=? AND account_type='seller' LIMIT 1", [staffRoute[1]]);
-    if (!rows.length) return fail(response, 404, "Seller account not found.", "staff_not_found");
+    if (!rows.length) return fail(response, 404, "Staff account not found.", "staff_not_found");
     await pool.execute("UPDATE users SET active=? WHERE id=?", [active ? 1 : 0, staffRoute[1]]);
     if (!active) await pool.execute("DELETE FROM sessions WHERE user_id=?", [staffRoute[1]]);
     await activity(pool, user.id, active ? "seller.activated" : "seller.deactivated", rows[0].email);
@@ -1273,7 +1281,7 @@ async function dispatchApi(request, response, url, pool) {
   if (method === "POST" && resetStaffRoute) {
     if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
     const [rows] = await pool.execute("SELECT id,email FROM users WHERE id=? AND account_type='seller' LIMIT 1", [resetStaffRoute[1]]);
-    if (!rows.length) return fail(response, 404, "Seller account not found.", "staff_not_found");
+    if (!rows.length) return fail(response, 404, "Staff account not found.", "staff_not_found");
     const temporaryPassword = randomToken(18);
     const hash = await bcrypt.hash(temporaryPassword, 12);
     await pool.execute("UPDATE users SET password_hash=? WHERE id=?", [hash, resetStaffRoute[1]]);

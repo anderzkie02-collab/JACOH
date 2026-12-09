@@ -3,6 +3,7 @@ const path = require("node:path");
 const { createPool, ensureSchema } = require("./db");
 const { dispatchApi } = require("./src/api");
 const { currentUser, json, fail } = require("./src/security");
+const { roleOf, workspaceAccess, canOpenPanel, panelId } = require("./db/admin-access");
 
 // The pool is created lazily so the same file works as a long-running server (npm start) and as a Vercel function.
 let poolInstance;
@@ -26,7 +27,22 @@ async function servePage(request, response, url) {
   try { pathname = decodeURIComponent(url.pathname); }
   catch { response.writeHead(400).end("Bad request"); return; }
   const pagePath = pathname.replace(/\/+$/, "") || "/";
-  if (request.method === "GET" && ["/seller", "/owner", "/sign-in", "/sign-up", "/forgot-password", "/reset-password", "/customer-inquiries", "/account"].includes(pagePath)) {
+  const adminPath = pagePath.match(/^\/(owner|seller|staff)(?:\/(.*))?$/);
+  if ((request.method === "GET" || request.method === "HEAD") && adminPath) {
+    const user = await currentUser(request, pool);
+    const redirect = destination => { response.writeHead(302, { Location: destination, "Cache-Control": "no-store" }).end(); };
+    if (!user) { redirect("/sign-in"); return; }
+    const access = workspaceAccess(user);
+    if (!access) { redirect("/customer-inquiries"); return; }
+    const requested = panelId(adminPath[2] || "overview");
+    if (!canOpenPanel(user, requested) || (adminPath[1] === "owner" && access.role !== "owner")) {
+      redirect(access.home + "?access=denied#overview"); return;
+    }
+    if ("/" + adminPath[1] !== access.home) {
+      redirect(access.home + (adminPath[2] ? "#" + encodeURIComponent(requested) : url.search)); return;
+    }
+  }
+  if (request.method === "GET" && ["/sign-in", "/sign-up", "/forgot-password", "/reset-password", "/customer-inquiries", "/account"].includes(pagePath)) {
     const user = await currentUser(request, pool);
     if ((pagePath === "/seller" || pagePath === "/owner") && !user) {
       response.writeHead(302, { Location: "/sign-in", "Cache-Control": "no-store" }).end(); return;
@@ -40,7 +56,7 @@ async function servePage(request, response, url) {
     if (user?.account_type === "owner" && pagePath !== "/owner") {
       response.writeHead(302, { Location: "/owner", "Cache-Control": "no-store" }).end(); return;
     }
-    if (user?.account_type === "seller" && pagePath !== "/seller") {
+    if (roleOf(user) === "staff" && pagePath !== "/seller") {
       response.writeHead(302, { Location: "/seller", "Cache-Control": "no-store" }).end(); return;
     }
     if (user?.account_type === "customer" && ["/seller", "/owner"].includes(pagePath)) {

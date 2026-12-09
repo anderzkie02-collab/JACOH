@@ -171,10 +171,10 @@ async function activity(pool, actorId, event, details = "") {
   await pool.execute("INSERT INTO activity_logs (actor_user_id,event_type,details) VALUES (?,?,?)", [actorId || null, event, String(details).slice(0, 500)]);
 }
 
-async function requireUser(request, response, pool, allowed = ["owner", "seller"]) {
+async function requireUser(request, response, pool, allowed = ["owner", "staff"]) {
   const user = await currentUser(request, pool);
   if (!user) { fail(response, 401, "Sign in to continue.", "authentication_required"); return null; }
-  if (!allowed.includes(user.account_type)) { fail(response, 403, "This account does not have access to that action.", "forbidden"); return null; }
+  if (!allowed.some(role => require("../db/admin-access").roleOf(role) === require("../db/admin-access").roleOf(user) && require("../db/admin-access").roleOf(user))) { fail(response, 403, "This account does not have access to that action.", "forbidden"); return null; }
   return user;
 }
 

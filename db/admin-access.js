@@ -1,0 +1,48 @@
+// Admin-only role and access policy. Stored "seller" remains a compatibility value.
+const roleOf = value => {
+  const stored = typeof value === "string" ? value : value?.account_type;
+  return stored === "owner" ? "owner" : (stored === "seller" || stored === "staff") ? "staff" : null;
+};
+const definitions = [
+  { id: "overview", label: "Dashboard", mark: "▥", roles: ["owner", "staff"] },
+  { id: "products", label: "Product", mark: "⬡", roles: ["owner", "staff"] },
+  { id: "customers", label: "Customer", mark: "♙", roles: ["owner"] },
+  { id: "sales", label: "Sales", mark: "₱", roles: ["owner", "staff"], placeholder: "Sales workflow will be added in a later step." },
+  { id: "orders", label: "Orders", mark: "▤", roles: ["owner", "staff"] },
+  { id: "inventory", label: "Inventory", mark: "⬡", roles: ["owner", "staff"] },
+  { id: "inquiries", label: "Customer Feedback", mark: "▱", roles: ["owner"] },
+  { id: "reports", label: "Reports", mark: "⌁", roles: ["owner"] },
+  { id: "staff", label: "Users", mark: "♧", roles: ["owner"] },
+  { id: "activity", label: "Activity", mark: "☷", roles: ["owner"] },
+  { id: "store-settings", label: "Store Settings", mark: "⚙", roles: ["owner"], placeholder: "Store settings will be added in a later step." },
+  { id: "analytics", label: "OLAP Analytics", mark: "◫", roles: ["owner"] },
+  { id: "stock-records", label: "Stock Records", mark: "▧", roles: ["owner"] }
+];
+const aliases = { dashboard: "overview", product: "products", customer: "customers", users: "staff", "customer-feedback": "inquiries", "activity-logs": "activity", settings: "store-settings" };
+const panelId = value => aliases[value] || value;
+const commonActions = ["logout", "refresh-dashboard", "jump-orders", "close-form", "change-password", "profile"];
+const ownerActions = ["copy-credentials", "download-report", "refresh-olap", "download-olap-report", "restock-pick", "restock", "edit-product", "archive-product", "restore-product", "add-product", "invite-staff", "reset-staff-password", "toggle-staff", "suspend-customer", "enable-customer", "clear-expired-suspension", "reply-inquiry", "new-inquiry"];
+function workspaceAccess(user) {
+  const role = roleOf(user);
+  if (!role) return null;
+  const menu = definitions.filter(item => item.roles.includes(role)).map(({roles, ...item}) => item);
+  return {
+    role, label: role === "owner" ? "Owner" : "Staff", home: role === "owner" ? "/owner" : "/staff",
+    menu, panels: [...menu.map(item => item.id), "profile"], aliases,
+    actions: [...commonActions, ...(role === "owner" ? ownerActions : [])],
+    forms: role === "owner" ? ["password", "stock", "product-create", "product-edit", "invite", "inquiry-reply", "inquiry-create", "customer-suspension"] : ["password"],
+    canManageProducts: role === "owner",
+    profile: { name: user.full_name, email: user.email, role: role === "owner" ? "Owner" : "Staff" }
+  };
+}
+function canOpenPanel(user, requested) {
+  return Boolean(workspaceAccess(user)?.panels.includes(panelId(requested)));
+}
+function canCallAdminApi(user, method, route) {
+  const role = roleOf(user);
+  if (role === "owner") return true;
+  if (role !== "staff") return false;
+  if (method === "GET" && ["/api/dashboard", "/api/orders", "/api/admin/access", "/api/admin/profile"].includes(route)) return true;
+  return method === "PATCH" && /^\/api\/orders\/[A-Z0-9-]+\/status$/i.test(route);
+}
+module.exports = { roleOf, workspaceAccess, canOpenPanel, canCallAdminApi, panelId };
