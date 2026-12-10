@@ -1,0 +1,149 @@
+const crypto = require("node:crypto");
+const { text, activity } = require("../src/security");
+const CATEGORIES = ["Hoodies", "Tees", "Outerwear", "Bottoms", "Accessories"];
+const PRODUCT_OPTIONS = {
+  statuses: ["Active", "Inactive"],
+  sorts: [{ value: "newest", label: "Newest" }, { value: "oldest", label: "Oldest" }, { value: "name", label: "Name A to Z" }],
+  defaults: { category: CATEGORIES[0], status: "Active", image: "/assets/jacoh-mark.svg", variant: { color: "", size: "", sku: "", stock: 0, hex: "#111111" } }
+};
+const fail = (message, statusCode = 400) => { throw Object.assign(new Error(message), { statusCode }); };
+const numeric = (value, name, integer = false) => {
+  if (value === undefined || value === null || value === "" || typeof value === "boolean" || !Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 10000000 || (integer && !Number.isInteger(Number(value)))) fail("Enter a valid " + name + ".");
+  return Number(value);
+};
+function normalizeProduct(body) {
+  if (!body || typeof body !== "object") fail("Product details are required.");
+  const name = text(body.name, 160, "Product name");
+  const category = text(body.category, 48, "Category");
+  const description = text(body.description || "", 4000, "Description", false);
+  const image = text(body.image || "/assets/jacoh-mark.svg", 500, "Image", false);
+  const safeLocal = (/^\/(?:assets|manus-storage)\/[a-z0-9._/-]+$/i.test(image) && !image.split("/").includes("..")) || /^\/api\/uploads\/[a-f0-9]{32}$/.test(image);
+  if ((!safeLocal && !/^https:\/\//i.test(image)) || image.startsWith("//")) fail("Use a managed image path or an HTTPS image URL.");
+  const price = numeric(body.price, "price in pesos", true);
+  const costPrice = numeric(body.costPrice, "cost price");
+  if (!["Active", "Inactive"].includes(body.status)) fail("Choose Active or Inactive.");
+  if (!Array.isArray(body.variants) || !body.variants.length || body.variants.length > 144) fail("Add at least one product variant.");
+  const skus = new Set(), combinations = new Set(), ids = new Set();
+  const variants = body.variants.map(row => {
+    if (!row || typeof row !== "object") fail("Enter valid variant details.");
+    const sku = text(row.sku, 64, "Variant SKU").toUpperCase();
+    const color = text(row.color, 64, "Variant color");
+    const size = text(row.size, 24, "Variant size");
+    const key = color.toLowerCase() + "\u001f" + size.toLowerCase();
+    if (skus.has(sku) || combinations.has(key)) fail("Each variant needs a unique SKU and color/size combination.");
+    skus.add(sku); combinations.add(key);
+    const id = row.id ? text(row.id, 32, "Variant ID") : null;
+    if (id && (!/^[a-f0-9]{32}$/.test(id) || ids.has(id))) fail("Invalid or duplicate variant ID.");
+    if (id) ids.add(id);
+    const stock = numeric(row.stock, "variant stock", true);
+    if (stock > 100000) fail("Variant stock cannot exceed 100,000.");
+    return { id, sku, color, size, stock, hex: /^#[0-9a-f]{6}$/i.test(row.hex) ? row.hex : "#111111", expectedStock: row.expectedStock };
+  });
+  const stock = variants.reduce((sum, row) => sum + row.stock, 0);
+  if (stock > 100000) fail("Total stock cannot exceed 100,000.");
+  const sizes = [...new Set(variants.map(row => row.size))];
+  const colors = [...new Map(variants.map(row => [row.color, { name: row.color, hex: row.hex }])).values()];
+  if (sizes.length > 12 || colors.length > 12) fail("Use at most 12 sizes and 12 colors.");
+  return { name, category, description, image, price, costPrice, active: body.status === "Active" ? 1 : 0, variants, stock, sizes, colors, color: variants[0].color };
+}
+async function enrichProducts(pool, products) {
+  if (!products.length) return products;
+  const [rows] = await pool.execute("SELECT id,product_id productId,sku,color,size,stock FROM product_variants WHERE active=1 ORDER BY created_at,id");
+  const grouped = new Map();
+  for (const row of rows) {
+    const list = grouped.get(row.productId) || [];
+    list.push({ ...row, stock: Number(row.stock) });
+    grouped.set(row.productId, list);
+  }
+  return products.map(product => ({ ...product, costPrice: Number(product.costPrice), stock: (grouped.get(product.id) || []).reduce((sum,row) => sum + row.stock, 0), variants: grouped.get(product.id) || [], variantCount: (grouped.get(product.id) || []).length, status: product.active ? "Active" : "Inactive" }));
+}
+async function syncProductStock(connection, productId) {
+  const [products] = await connection.execute("SELECT colors FROM products WHERE id=?", [productId]);
+  const oldColors = products[0]?.colors || [];
+  const palette = typeof oldColors === "string" ? JSON.parse(oldColors) : oldColors;
+  const [variants] = await connection.execute("SELECT color,size FROM product_variants WHERE product_id=? AND active=1 ORDER BY created_at,id", [productId]);
+  const sizes = [...new Set(variants.map(row => row.size))];
+  const colors = [...new Set(variants.map(row => row.color))].map(name => ({ name, hex: palette.find(row => row.name === name)?.hex || "#111111" }));
+  await connection.execute("UPDATE products SET stock=(SELECT COALESCE(SUM(stock),0) FROM product_variants WHERE product_id=?),sizes=?::jsonb,colors=?::jsonb WHERE id=?", [productId,JSON.stringify(sizes),JSON.stringify(colors),productId]);
+}
+async function adjustVariantStock(connection, productId, selection, delta) {
+  if (!Number.isSafeInteger(delta) || !delta) fail("Invalid stock movement.");
+  const [products] = await connection.execute("SELECT id,seller_id,active FROM products WHERE id=? FOR UPDATE", [productId]);
+  if (!products[0]) fail("Product not found.", 404);
+  let rows;
+  if (selection.variantId) {
+    [rows] = await connection.execute("SELECT id,sku,stock,active FROM product_variants WHERE product_id=? AND id=? FOR UPDATE", [productId, selection.variantId]);
+  } else if (selection.color && selection.size) {
+    [rows] = await connection.execute("SELECT id,sku,stock,active FROM product_variants WHERE product_id=? AND lower(color)=lower(?) AND lower(size)=lower(?) FOR UPDATE", [productId, selection.color, selection.size]);
+  } else {
+    [rows] = await connection.execute("SELECT id,sku,stock,active FROM product_variants WHERE product_id=? AND active=1 FOR UPDATE", [productId]);
+    if (rows.length !== 1) fail("Choose the size and color receiving stock.");
+  }
+  const variant = rows[0];
+  if (!variant) fail("That product variant is unavailable.", 409);
+  if (delta < 0 && (!Number(products[0].active) || !Number(variant.active))) fail("That product variant is inactive.", 409);
+  if (Number(variant.stock) + delta < 0) fail("The selected size and color have insufficient stock.", 409);
+  await connection.execute("UPDATE product_variants SET stock=stock+?,active=CASE WHEN ? > 0 THEN 1 ELSE active END,updated_at=now() WHERE id=?", [delta, delta, variant.id]);
+  await syncProductStock(connection, productId);
+  return variant;
+}
+async function returnOrderStock(connection, orderId) {
+  const [lines] = await connection.execute("SELECT product_id productId,seller_id sellerId,variant_id variantId,selected_color color,selected_size size,quantity FROM order_items WHERE order_id=? ORDER BY product_id,id", [orderId]);
+  for (const line of lines) {
+    const variant = await adjustVariantStock(connection, line.productId, line, Number(line.quantity));
+    await connection.execute("INSERT INTO stock_movements (product_id,seller_id,variant_id,movement_type,quantity_delta,reference_id) VALUES (?,?,?,'cancel_return',?,?)", [line.productId,line.sellerId,variant.id,Number(line.quantity),orderId]);
+  }
+}
+async function saveProduct(pool, user, productId, body) {
+  if (user.account_type !== "owner") fail("Owner access is required.", 403);
+  const item = normalizeProduct(body);
+  const connection = await pool.getConnection();
+  let id = productId;
+  try {
+    await connection.beginTransaction();
+    let existing, previous = [];
+    if (id) {
+      const [rows] = await connection.execute("SELECT id,seller_id,sku,updated_at FROM products WHERE id=? FOR UPDATE", [id]);
+      existing = rows[0];
+      if (!existing) fail("Product not found.", 404);
+      if (!body.expectedUpdatedAt || new Date(body.expectedUpdatedAt).getTime() !== new Date(existing.updated_at).getTime()) fail("This product changed since you opened it. Refresh and try again.", 409);
+      [previous] = await connection.execute("SELECT id,sku,color,size,stock,active FROM product_variants WHERE product_id=? FOR UPDATE", [id]);
+    } else {
+      id = "product-" + crypto.randomBytes(10).toString("hex");
+      await connection.execute("INSERT INTO products (id,seller_id,sku,name,description,category,color,price,cost_price,image,sizes,colors,stock,active) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?)", [id,user.id,item.variants[0].sku,item.name,item.description,item.category,item.color,item.price,item.costPrice,item.image,JSON.stringify(item.sizes),JSON.stringify(item.colors),item.active]);
+    }
+    const savedIds = new Set();
+    for (const variant of item.variants) {
+      let old = variant.id ? previous.find(row => row.id === variant.id) : previous.find(row => row.color.toLowerCase() === variant.color.toLowerCase() && row.size.toLowerCase() === variant.size.toLowerCase());
+      if (variant.id && !old) fail("That variant does not belong to this product.");
+      if (old && Number(old.active) && (variant.expectedStock === undefined || Number(variant.expectedStock) !== Number(old.stock))) fail("Variant stock changed. Refresh the product before saving.", 409);
+      if (old && (old.color !== variant.color || old.size !== variant.size)) fail("Keep an existing variant's color and size. Add a new variant for a different combination.");
+      const variantId = old?.id || crypto.randomBytes(16).toString("hex");
+      const delta = variant.stock - Number(old?.stock || 0);
+      const [skuOwners] = await connection.execute("SELECT id FROM products WHERE upper(sku)=? AND id<>?", [variant.sku,id]);
+      if (skuOwners.length) fail("That SKU belongs to another product.", 409);
+      if (old) {
+        await connection.execute("UPDATE product_variants SET sku=?,stock=?,active=1,updated_at=now() WHERE id=?", [variant.sku,variant.stock,variantId]);
+      } else {
+        await connection.execute("INSERT INTO product_variants (id,product_id,sku,color,size,stock,active) VALUES (?,?,?,?,?,?,1)", [variantId,id,variant.sku,variant.color,variant.size,variant.stock]);
+      }
+      savedIds.add(variantId);
+      if (delta) await connection.execute("INSERT INTO stock_movements (product_id,seller_id,actor_user_id,variant_id,movement_type,quantity_delta,reference_id) VALUES (?,?,?,?,?,?,?)", [id,existing?.seller_id || user.id,user.id,variantId,existing ? "adjustment" : "initial",delta,existing ? "product-edited" : "product-created"]);
+    }
+    for (const old of previous) {
+      if (savedIds.has(old.id)) continue;
+      if (Number(old.stock)) fail("A variant with stock cannot be removed. Set its stock to zero or keep it.");
+      await connection.execute("UPDATE product_variants SET active=0,updated_at=now() WHERE id=?", [old.id]);
+    }
+    await connection.execute("UPDATE products SET name=?,description=?,category=?,color=?,price=?,cost_price=?,image=?,sizes=?,colors=?,active=? WHERE id=?", [item.name,item.description,item.category,item.color,item.price,item.costPrice,item.image,JSON.stringify(item.sizes),JSON.stringify(item.colors),item.active,id]);
+    await syncProductStock(connection,id);
+    await activity(connection,user.id,existing ? "product.updated" : "product.created",item.name);
+    await connection.commit();
+    return { ok: true, id };
+  } catch (error) {
+    await connection.rollback();
+    if (["23505","ER_DUP_ENTRY"].includes(error.code)) fail("That variant SKU or color/size combination already exists.", 409);
+    throw error;
+  } finally { connection.release(); }
+}
+module.exports = { CATEGORIES, PRODUCT_OPTIONS, normalizeProduct, enrichProducts, adjustVariantStock, returnOrderStock, saveProduct };

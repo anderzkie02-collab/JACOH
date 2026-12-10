@@ -45,6 +45,8 @@ test("Staff direct API writes and private reads are denied before business datab
       if (name === "nodemailer" || name === "./paymongo" || name === "./customer-address") return {};
       if (name === "./security") return securityStub;
       if (name === "../db/admin-access") return policy;
+      if (name === "../db/products") return require("../db/products");
+      if (name === "../db/store-settings") return require("../db/store-settings");
       throw new Error("Unexpected module " + name);
     }
   });
@@ -53,6 +55,7 @@ test("Staff direct API writes and private reads are denied before business datab
     ["POST", "/api/products"], ["PUT", "/api/products/item"], ["DELETE", "/api/products/item"],
     ["POST", "/api/products/item/stock"], ["POST", "/api/products/item/restore"], ["POST", "/api/uploads/product-image"],
     ["GET", "/api/customers"], ["GET", "/api/inquiries"], ["POST", "/api/inquiries"], ["PATCH", "/api/inquiries/1"],
+    ["GET", "/api/admin/store-settings"], ["PUT", "/api/admin/store-settings"],
     ["GET", "/api/reports"], ["GET", "/api/staff"], ["POST", "/api/staff"], ["PATCH", "/api/staff/1"],
     ["POST", "/api/staff/1/reset-password"], ["GET", "/api/activity"]
   ];

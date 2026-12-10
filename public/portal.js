@@ -33,7 +33,7 @@
 
   const workspaceTargets = {
     overview: [".metric-grid"],
-    products: ["#products", "#archived-products"],
+    products: ["#product-catalog"],
     inventory: ["#products", "#inventory", "#archived-products"],
     sales: ["#sales"],
     profile: ["#profile"],
@@ -48,7 +48,7 @@
     analytics: ["#analytics"],
   };
   const workspaceDescriptions = {
-    inventory: "Manage product listings and review stock on hand.",
+    inventory: "Review stock on hand and receive inventory.",
     orders: "Review customer orders and update their fulfillment status.",
     customers: "Review customer history from completed store activity.",
     staff: "Manage Staff accounts and workspace access.",
@@ -144,22 +144,39 @@
   }
   function openStockForm(productId = "") {
     const products = dashboardData?.products || [];
-    const choices = products.map((item) => ({ value: item.id, label: `${item.name} · ${item.stock} on hand` }));
+    const choices = products.flatMap(product => product.variants.map(variant => ({
+      value: variant.id, productId: product.id,
+      label: product.name + " · " + variant.color + " / " + variant.size + " · " + variant.sku + " · " + variant.stock + " on hand"
+    })));
+    const selected = choices.find(choice => choice.productId === productId)?.value || choices[0]?.value || "";
     const fields = choices.length
-      ? `${selectField("productId", "PRODUCT NAME", choices, productId || choices[0].value)}${formField("quantity", "QUANTITY TO RECEIVE", { type: "number", min: 1, max: 100000, step: 1, value: "1" })}${formField("reference", "REFERENCE / SUPPLIER (OPTIONAL)", { required: false, maxlength: 64, placeholder: "e.g. Supplier delivery" })}`
-      : `<p class="workspace-form-empty">No active products are available to receive stock. <button type="button" class="table-action" data-action="add-product">ADD A PRODUCT ↗</button></p>`;
-    openWorkspaceForm("stock-records", "stock", "RECEIVE STOCK", "Choose a product and quantity. Saving creates a stock movement that will appear below in Stock Records.", fields, "SAVE RECEIPT");
+      ? selectField("variantId", "PRODUCT / VARIANT", choices, selected) +
+        formField("quantity", "QUANTITY TO RECEIVE", { type: "number", min: 1, max: 100000, step: 1, value: "1" }) +
+        formField("reference", "REFERENCE / SUPPLIER (OPTIONAL)", { required: false, maxlength: 64, placeholder: "Supplier delivery" })
+      : '<p class="workspace-form-empty">Add an active product with variants on the Product page first.</p>';
+    openWorkspaceForm("stock-records", "stock", "RECEIVE STOCK", "Select the exact size and color receiving stock. Existing stock records are retained.", fields, "SAVE RECEIPT");
     if (!choices.length) root.querySelector('[data-workspace-form] [type="submit"]').disabled = true;
   }
   function openProductForm(productId = "") {
-    const item = productId ? dashboardData?.products.find((product) => product.id === productId) : null;
-    if (productId && !item) return notify("That active product could not be found.");
-    const categories = [...new Set(["Hoodies", "Tees", "Outerwear", "Bottoms", "Accessories", ...(item ? [item.category] : [])])];
-    const colors = item?.colors?.length ? item.colors.map((color) => `${color.name}:${color.hex}`).join(", ") : item?.color || "Black:#111111";
-    const fields = `${formField("name", "PRODUCT NAME", { value: item?.name || "", maxlength: 160, placeholder: "Product name" })}${formField("sku", "SKU", { value: item?.sku || "", maxlength: 64, placeholder: "JAC-ITEM-01" })}${formField("price", "PRICE (PHP)", { type: "number", min: 1, max: 10000000, step: 1, value: item?.price ?? "" })}${selectField("category", "CATEGORY", categories.map((value) => ({ value, label: value })), item?.category || "Tees")}${formField("color", "PRIMARY COLOR", { value: item?.color || "Black", maxlength: 64 })}${formField("sizes", "SIZES (COMMA-SEPARATED)", { value: item?.sizes?.join(", ") || "S, M, L, XL", placeholder: "S, M, L, XL" })}${formField("colors", "COLOR OPTIONS (NAME:#HEX)", { value: colors, placeholder: "Black:#111111, Stone:#c2b8a8" })}${imageDropField(item?.image || "/assets/jacoh-mark.svg")}${item ? "" : formField("stock", "OPENING STOCK", { type: "number", min: 0, max: 100000, step: 1, value: "0" })}${textareaField("description", "DESCRIPTION", item?.description || "", "Product description", false)}`;
-    openWorkspaceForm("inventory", item ? "product-edit" : "product-create", item ? "EDIT PRODUCT" : "ADD PRODUCT", item ? "Update product details. Use Receive Stock to change its on-hand quantity." : "Create a product listing with its first size and color options.", fields, item ? "SAVE PRODUCT" : "ADD PRODUCT");
+    const item = productId ? [...dashboardData.products, ...(dashboardData.archivedProducts || [])].find(product => product.id === productId) : null;
+    if (productId && !item) return notify("That product could not be found.");
+    const options = dashboardData.productOptions;
+    const defaults = options.defaults;
+    const variants = item ? item.variants.map(variant => ({ ...variant, hex: item.colors.find(color => color.name === variant.color)?.hex || defaults.variant.hex })) : [defaults.variant];
+    const fields = formField("name", "PRODUCT NAME", { value: item?.name || "", maxlength: 160 }) +
+      selectField("category", "CATEGORY", dashboardData.productCategories.map(value => ({ value, label: value })), item?.category || defaults.category) +
+      formField("price", "PRICE (₱)", { type: "number", min: 0, max: 10000000, step: 1, value: item?.price ?? "" }) +
+      formField("costPrice", "COST PRICE (₱)", { type: "number", min: 0, max: 10000000, step: "0.01", value: item?.costPrice ?? "" }) +
+      selectField("status", "STATUS", options.statuses.map(value => ({ value, label: value })), item?.status || defaults.status) +
+      imageDropField(item?.image || defaults.image) +
+      textareaField("description", "DESCRIPTION", item?.description || "", "Product description", false) +
+      '<div class="product-variants-editor"><div class="panel-heading"><h3>VARIANTS</h3><button class="table-action" type="button" data-add-product-variant>ADD VARIANT ↗</button></div><p>Each color and size needs its own SKU and stock quantity. Keep existing color/size combinations to preserve order history.</p><div data-product-variant-list>' +
+      variants.map(value => variantEditorRow(value, defaults.variant)).join("") +
+      '</div><p>TOTAL STOCK: <strong data-product-total-stock></strong></p></div>';
+    openWorkspaceForm("products", item ? "product-edit" : "product-create", item ? "EDIT PRODUCT" : "ADD PRODUCT", "Manage product details, Active/Inactive status, and stock by color and size.", fields, "SAVE PRODUCT");
     const form = root.querySelector("[data-workspace-form]");
-    if (item && form) form.dataset.recordId = item.id;
+    if (item && form) { form.dataset.recordId = item.id; form.dataset.updatedAt = item.updatedAt; }
+    updateProductStockTotal();
   }
   function openPasswordForm() {
     const fields = `${formField("currentPassword", "CURRENT PASSWORD", { type: "password", autocomplete: "current-password", maxlength: 72 })}${formField("newPassword", "NEW PASSWORD (AT LEAST 8 CHARACTERS)", { type: "password", autocomplete: "new-password", minlength: 8, maxlength: 72 })}${formField("confirmPassword", "CONFIRM NEW PASSWORD", { type: "password", autocomplete: "new-password", minlength: 8, maxlength: 72 })}`;
@@ -329,6 +346,7 @@
       if (main) main.scrollTop = 0;
       window.scrollTo(0, 0);
     }
+    if (panelId === "products") applyProductFilters();
     if (denied) notify("Access denied", "workspace-message");
     if (panelId === "analytics" && root.dataset.workspaceRole === "owner" && root.dataset.olapInitialized !== "true") {
       root.dataset.olapInitialized = "true";
@@ -407,13 +425,61 @@
         <td><strong class="table-id">${esc(order.id)}</strong><small>${date(order.created_at)}</small></td><td><span class="order-item">${esc(order.items)}</span><small>${Number(order.itemQuantity)} item(s)</small></td><td>${esc(order.customer_name)}${order.logisticsName ? `<small>Courier: ${esc(order.logisticsName)}</small>` : ""}</td><td><strong>${money(order.total)}</strong><small>${paymentLabel}</small></td><td><span class="status-pill status-${esc(order.status)}">${esc(statusName(order.status))}</span></td><td>${statusControl}</td></tr>`;
     }).join("");
   }
-  function productRows(products, canManage = false) {
-    if (!products.length) return `<tr><td colspan="5" class="empty-table">No active products are assigned to this workspace yet.</td></tr>`;
-    return products.map((item) => `<tr data-search-row="${esc(`${item.name} ${item.sku} ${item.category}`)}"><td data-label="PRODUCT"><div class="product-cell"><img src="${esc(item.image)}" alt="" /><div><strong>${esc(item.name)}</strong><small>${esc(item.sku)}</small></div></div></td><td data-label="PRICE">${money(item.price)}</td><td data-label="ON HAND"><strong>${Number(item.stock)}</strong> <span class="stock-unit">units</span></td><td data-label="STATUS"><span class="status-pill ${item.stock < 10 ? "status-new" : "status-done"}">${item.stock < 10 ? "LOW STOCK" : "IN STOCK"}</span></td><td data-label="ACTIONS">${canManage ? `<button class="table-action" type="button" data-action="edit-product" data-id="${esc(item.id)}">EDIT ↗</button><button class="table-action" type="button" data-action="restock" data-id="${esc(item.id)}">STOCK +</button><button class="table-action" type="button" data-action="archive-product" data-id="${esc(item.id)}">ARCHIVE</button>` : "VIEW ONLY"}</td></tr>`).join("");
+  function variantEditorRow(variant, defaults) {
+    const value = { ...defaults, ...variant };
+    const colorField = formField("variantColor", "COLOR", { value: value.color, maxlength: 64 });
+    const sizeField = formField("variantSize", "SIZE", { value: value.size, maxlength: 24 });
+    return '<div class="product-variant-row" data-product-variant data-variant-id="' + esc(value.id || "") + '" data-original-stock="' + esc(value.id ? value.stock : "") + '">' +
+      (value.id ? colorField.replace("<input ", "<input readonly ") : colorField) +
+      (value.id ? sizeField.replace("<input ", "<input readonly ") : sizeField) +
+      formField("variantHex", "COLOR SWATCH", { type: "color", value: value.hex }) +
+      formField("variantSku", "VARIANT SKU", { value: value.sku, maxlength: 64 }) +
+      formField("variantStock", "STOCK", { type: "number", min: 0, max: 100000, step: 1, value: value.stock }) +
+      '<button class="workspace-form-cancel" type="button" data-remove-product-variant>REMOVE</button></div>';
   }
-  function archivedProductRows(products, canManage = false) {
-    if (!products.length) return `<tr><td colspan="5" class="empty-table">Archived products will appear here. Restoring a product makes it active in the storefront again.</td></tr>`;
-    return products.map((item) => `<tr data-search-row="${esc(`${item.name} ${item.sku} ${item.category}`)}"><td><div class="product-cell"><img src="${esc(item.image)}" alt="" /><div><strong>${esc(item.name)}</strong><small>${esc(item.sku)}</small></div></div></td><td>${money(item.price)}</td><td>${Number(item.stock)} <span class="stock-unit">units</span></td><td><span class="status-pill status-new">ARCHIVED</span></td><td>${canManage ? `<button class="table-action" type="button" data-action="restore-product" data-id="${esc(item.id)}">RESTORE ↗</button>` : "VIEW ONLY"}</td></tr>`).join("");
+  function productCatalogRows(products) {
+    const canManage = dashboardData?.access.canManageProducts;
+    if (!products.length) return '<tr><td colspan="8" class="empty-table">No products match these filters.</td></tr>';
+    return products.map(item => '<tr><td><div class="product-cell"><img src="' + esc(item.image) + '" alt="" /><div><strong>' + esc(item.name) + '</strong><small>' + esc(item.sku) + '</small></div></div></td><td>' + esc(item.category) + '</td><td>' + money(item.price) + '</td><td>' + new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(item.costPrice) + '</td><td>' + item.variantCount + '</td><td>' + item.stock + '</td><td><span class="status-pill ' + (item.active ? "status-done" : "status-new") + '">' + esc(item.status) + '</span></td><td>' + (canManage ? '<button class="table-action" type="button" data-action="edit-product" data-id="' + esc(item.id) + '">EDIT ↗</button>' : 'VIEW ONLY') + '</td></tr>').join("");
+  }
+  function productCatalogPanel(data) {
+    return '<section class="dashboard-panel table-panel module-panel" id="product-catalog"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">CATALOG</div><h2>PRODUCT</h2></div>' +
+      (data.access.canManageProducts ? '<button class="panel-link" type="button" data-action="add-product">ADD PRODUCT ↗</button>' : "") +
+      '</div><div class="product-catalog-filters">' +
+      formField("productSearch", "SEARCH NAME OR SKU", { required: false, placeholder: "Search products or variant SKUs" }) +
+      selectField("productCategory", "CATEGORY", [{ value: "", label: "All categories" }, ...data.productCategories.map(value => ({ value, label: value }))], "", false) +
+      selectField("productStatus", "STATUS", [{ value: "", label: "All statuses" }, ...data.productOptions.statuses.map(value => ({ value, label: value }))], "", false) +
+      selectField("productSort", "SORT", data.productOptions.sorts, data.productOptions.sorts[0].value) +
+      '</div><div class="table-scroll"><table><thead><tr><th>PRODUCT</th><th>CATEGORY</th><th>PRICE</th><th>COST PRICE</th><th>VARIANTS</th><th>TOTAL STOCK</th><th>STATUS</th><th>ACTION</th></tr></thead><tbody data-product-catalog-rows></tbody></table></div><div class="panel-footnote">INACTIVE PRODUCTS ARE HIDDEN FROM THE SHOP. TOTAL STOCK IS THE SUM OF VARIANT STOCK.</div></section>';
+  }
+  function applyProductFilters() {
+    const panel = root.querySelector("#product-catalog");
+    if (!panel || !dashboardData) return;
+    const term = panel.querySelector('[name="productSearch"]').value.trim().toLowerCase();
+    const category = panel.querySelector('[name="productCategory"]').value;
+    const status = panel.querySelector('[name="productStatus"]').value;
+    const sort = panel.querySelector('[name="productSort"]').value;
+    const products = [...dashboardData.products, ...(dashboardData.archivedProducts || [])].filter(item => (!category || item.category === category) && (!status || item.status === status) && (!term || [item.name, item.sku, ...item.variants.map(v => v.sku)].join(" ").toLowerCase().includes(term)));
+    products.sort((a,b) => sort === "name" ? a.name.localeCompare(b.name) : sort === "oldest" ? new Date(a.createdAt) - new Date(b.createdAt) || a.id.localeCompare(b.id) : new Date(b.createdAt) - new Date(a.createdAt) || a.id.localeCompare(b.id));
+    panel.querySelector("[data-product-catalog-rows]").innerHTML = productCatalogRows(products);
+  }
+  function updateProductStockTotal() {
+    const form = root.querySelector('[data-workspace-form="product-create"],[data-workspace-form="product-edit"]');
+    if (!form) return;
+    const total = [...form.querySelectorAll('[name="variantStock"]')].reduce((sum,field) => sum + (Number(field.value) || 0), 0);
+    form.querySelector("[data-product-total-stock]").textContent = total;
+  }
+  function productRows(products, canManage = false) {
+    if (!products.length) return '<tr><td colspan="5" class="empty-table">No active products.</td></tr>';
+    return products.map(item => {
+      const low = item.stock <= dashboardData.lowStockThreshold;
+      const status = item.stock === 0 ? "OUT OF STOCK" : low ? "LOW STOCK" : "IN STOCK";
+      return '<tr><td><div class="product-cell"><img src="' + esc(item.image) + '" alt="" /><div><strong>' + esc(item.name) + '</strong><small>' + esc(item.sku) + '</small></div></div></td><td>' + money(item.price) + '</td><td>' + item.stock + ' units</td><td><span class="status-pill ' + (low ? "status-new" : "status-done") + '">' + status + '</span></td><td>' + (canManage ? '<button class="table-action" type="button" data-action="restock" data-id="' + esc(item.id) + '">STOCK +</button>' : 'VIEW ONLY') + '</td></tr>';
+    }).join("");
+  }
+  function archivedProductRows(products) {
+    if (!products.length) return '<tr><td colspan="5" class="empty-table">No inactive products.</td></tr>';
+    return products.map(item => '<tr><td><div class="product-cell"><img src="' + esc(item.image) + '" alt="" /><div><strong>' + esc(item.name) + '</strong><small>' + esc(item.sku) + '</small></div></div></td><td>' + money(item.price) + '</td><td>' + item.stock + ' units</td><td><span class="status-pill status-new">INACTIVE</span></td><td>VIEW ONLY</td></tr>').join("");
   }
   function customerAccessRows(accounts) {
     if (!accounts.length) return `<tr><td class="empty-table" colspan="4">No registered customer accounts.</td></tr>`;
@@ -522,9 +588,10 @@
       <section class="metric-grid" aria-label="Live business metrics">${statCard(isDemo ? "DEMO ORDER VALUE" : "ORDER VALUE",money(metric.grossSales),isDemo ? "Simulated payments · not revenue" : "Confirmed online payments / COD due","₱")}${statCard("ORDERS",metric.orders,isDemo ? "Confirmed demo orders" : "Confirmed online / COD orders","↗")}${statCard("CUSTOMERS",metric.customers,"Customers with orders","♙")}${isOwner ? statCard("INQUIRIES",metric.inquiries,"Awaiting resolution","!") : statCard("PRODUCTS",data.products.length,"Active listings","⬡")}</section>
       ${isOwner ? `<div class="dashboard-grid dashboard-grid-main"><section class="dashboard-panel sales-panel" id="reports"><div class="panel-heading"><div><div class="eyebrow">ORDER VALUE OVERVIEW</div><h2>${isDemo ? "Demo transactions" : "Online &amp; COD performance"}</h2></div><button type="button" class="panel-link" data-action="download-report">DOWNLOAD CSV ↗</button></div><div class="sales-total"><strong>${money(metric.grossSales)}</strong></div>${chartMarkup(data.dailyRevenue)}<div class="chart-foot"><span>LAST 30 DAYS AVAILABLE IN CSV</span><span>${isDemo ? "DEMO VALUE · NO REAL PAYMENT" : "ONLINE PAID / COD DUE"}</span><span>PHP</span></div></section><section class="dashboard-panel quick-panel"><div class="panel-heading"><div><div class="eyebrow">TOP ORDERED PRODUCTS</div><h2>By order quantity</h2></div><a href="#orders" class="panel-link">VIEW ORDERS ↗</a></div>${topProducts}</section></div>` : ""}
       <section class="dashboard-panel table-panel" id="orders"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">${isOwner?"ADMIN / STORE ACTIVITY":"STAFF / STORE ACTIVITY"}</div><h2>RECENT ORDERS</h2></div><div class="table-tools"><input type="search" data-dashboard-search placeholder="Search orders" aria-label="Search orders" /></div></div><div class="order-filters" role="group" aria-label="Filter orders"><button class="active" type="button" data-order-filter="all">ALL</button><button type="button" data-order-filter="to_pack">TO PACK</button><button type="button" data-order-filter="processing">PROCESSING</button><button type="button" data-order-filter="completed">COMPLETED</button></div><div class="table-scroll"><table><thead><tr><th>ORDER</th><th>PIECE</th><th>CUSTOMER</th><th>TOTAL</th><th>STATUS</th><th>UPDATE</th></tr></thead><tbody>${orderRows(data.orders)}</tbody></table></div><div class="panel-footnote">ORDERS AND INVENTORY UPDATE LIVE</div></section>
-      <div class="dashboard-grid dashboard-grid-secondary"><section class="dashboard-panel table-panel active-products-panel" id="products"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">ACTIVE LISTINGS</div><h2>PRODUCTS</h2></div>${data.access.canManageProducts ? `<button class="panel-link" type="button" data-action="add-product">ADD PRODUCT ↗</button>` : ""}</div><div class="table-scroll"><table><thead><tr><th>PIECE</th><th>PRICE</th><th>ON HAND</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${productRows(data.products, data.access.canManageProducts)}</tbody></table></div><div class="panel-footnote">PRODUCT RECORDS AND STOCK ARE SAVED IN THE DATABASE</div></section></div>
+      ${productCatalogPanel(data)}
+      <div class="dashboard-grid dashboard-grid-secondary"><section class="dashboard-panel table-panel active-products-panel" id="products"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">ACTIVE LISTINGS</div><h2>PRODUCTS</h2></div></div><div class="table-scroll"><table><thead><tr><th>PIECE</th><th>PRICE</th><th>ON HAND</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${productRows(data.products, data.access.canManageProducts)}</tbody></table></div><div class="panel-footnote">PRODUCT RECORDS AND STOCK ARE SAVED IN THE DATABASE</div></section></div>
       ${`<section class="dashboard-panel table-panel owner-inventory" id="inventory"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">NETWORK-WIDE STOCK</div><h2>INVENTORY WATCH</h2></div>${data.access.canManageProducts ? `<button class="panel-link" type="button" data-action="restock-pick">RECEIVE STOCK ↗</button>` : ""}</div><div class="inventory-list">${lowStockRows}</div></section>`}
-      <section class="dashboard-panel table-panel module-panel" id="archived-products"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">INVENTORY / ARCHIVE</div><h2>ARCHIVED PRODUCTS</h2></div></div><div class="table-scroll"><table><thead><tr><th>PIECE</th><th>PRICE</th><th>ON HAND</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${archivedProductRows(data.archivedProducts || [], data.access.canManageProducts)}</tbody></table></div><div class="panel-footnote">RESTORING A PRODUCT MAKES IT ACTIVE IN THE STOREFRONT AGAIN.</div></section>
+      <section class="dashboard-panel table-panel module-panel" id="archived-products"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">INVENTORY / ARCHIVE</div><h2>INACTIVE PRODUCTS</h2></div></div><div class="table-scroll"><table><thead><tr><th>PIECE</th><th>PRICE</th><th>ON HAND</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${archivedProductRows(data.archivedProducts || [], data.access.canManageProducts)}</tbody></table></div><div class="panel-footnote">MANAGE ACTIVE / INACTIVE STATUS FROM THE PRODUCT PAGE.</div></section>
       ${isOwner ? `${customersPanel(data.customers, data.customerAccounts || [], data.transactionScope)}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile)}
       <footer class="workspace-footer"><span>JACOH / OPERATIONS</span><span>LIVE DATABASE · ${esc(data.user.accountType.toUpperCase())} ACCOUNT</span><a href="/">BACK TO SHOP ↑</a></footer></main></div></div>`;
   }
@@ -637,6 +704,7 @@
       // Navigation and view state may change while the data request is in flight.
       const currentPanel = (navigationVersion === workspaceNavigationSequence && selectedPanel) || root.dataset.activeWorkspacePanel || "overview";
       const state = {
+        productFilters: Object.fromEntries(["productSearch","productCategory","productStatus","productSort"].map(name => [name, root.querySelector('#product-catalog [name="' + name + '"]')?.value || ""])),
         settingsTab: root.querySelector("[data-settings-tab].active")?.dataset.settingsTab || "profile",
         search: root.querySelector("[data-dashboard-search]")?.value || "",
         accountSearch: root.querySelector("[data-customer-account-search]")?.value || "",
@@ -661,6 +729,10 @@
       const accountSearch = root.querySelector("[data-customer-account-search]");
       if (accountSearch) accountSearch.value = state.accountSearch;
       root.querySelectorAll("[data-order-filter]").forEach((button) => { button.classList.toggle("active", button.dataset.orderFilter === state.filter); });
+      for (const [name,value] of Object.entries(state.productFilters)) {
+        const field = root.querySelector('#product-catalog [name="' + name + '"]');
+        if (field && value) field.value = value;
+      }
       selectWorkspacePanel(currentPanel, false, true);
       root.querySelector('[data-settings-tab="' + state.settingsTab + '"]')?.click();
       applyWorkspaceFilters();
@@ -713,24 +785,25 @@
     const values = Object.fromEntries(new FormData(form).entries());
     try {
       if (form.dataset.workspaceForm === "stock") {
-        await api.request(`/api/products/${encodeURIComponent(values.productId)}/stock`, { method: "POST", body: JSON.stringify({ quantity: Number(values.quantity), reference: values.reference }) });
+        const product = dashboardData.products.find(item => item.variants.some(variant => variant.id === values.variantId));
+        if (!product) throw new Error("Choose a product variant.");
+        await api.request("/api/products/" + encodeURIComponent(product.id) + "/stock", { method: "POST", body: JSON.stringify({ variantId: values.variantId, quantity: Number(values.quantity), reference: values.reference }) });
         await refreshDashboard("Stock received and recorded.", "stock-records"); return;
       }
       if (form.dataset.workspaceForm === "product-create" || form.dataset.workspaceForm === "product-edit") {
-        const colorOptions = values.colors.split(",").map((entry) => {
-          const [name, ...hexParts] = entry.split(":"); const hex = hexParts.join(":").trim();
-          return { name: name.trim(), hex: /^#[0-9a-f]{6}$/i.test(hex) ? hex : "#111111" };
-        }).filter((item) => item.name);
-        const product = { name: values.name, sku: values.sku, price: Number(values.price), category: values.category, color: values.color, image: values.image, description: values.description, sizes: values.sizes.split(",").map((value) => value.trim()).filter(Boolean), colors: colorOptions };
-        if (form.dataset.workspaceForm === "product-create") {
-          product.id = values.sku.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-          product.stock = Number(values.stock);
-          await api.request("/api/products", { method: "POST", body: JSON.stringify(product) });
-          await refreshDashboard("Product added to the catalog.", "inventory");
-        } else {
-          await api.request(`/api/products/${encodeURIComponent(form.dataset.recordId)}`, { method: "PUT", body: JSON.stringify(product) });
-          await refreshDashboard("Product details saved.", "inventory");
-        }
+        const variants = [...form.querySelectorAll("[data-product-variant]")].map(row => ({
+          id: row.dataset.variantId || undefined,
+          color: row.querySelector('[name="variantColor"]').value,
+          size: row.querySelector('[name="variantSize"]').value,
+          hex: row.querySelector('[name="variantHex"]').value,
+          sku: row.querySelector('[name="variantSku"]').value,
+          stock: Number(row.querySelector('[name="variantStock"]').value),
+          expectedStock: row.dataset.variantId ? Number(row.dataset.originalStock) : undefined
+        }));
+        const product = { name: values.name, category: values.category, price: Number(values.price), costPrice: Number(values.costPrice), image: values.image, description: values.description, status: values.status, variants, expectedUpdatedAt: form.dataset.updatedAt };
+        const editing = form.dataset.workspaceForm === "product-edit";
+        await api.request(editing ? "/api/products/" + encodeURIComponent(form.dataset.recordId) : "/api/products", { method: editing ? "PUT" : "POST", body: JSON.stringify(product) });
+        await refreshDashboard("Product saved.", "products");
         return;
       }
       if (form.dataset.workspaceForm === "password") {
@@ -812,6 +885,7 @@
   });
 
   root.addEventListener("change", async (event) => {
+    if (event.target.closest("#product-catalog")) applyProductFilters();
     const scope = event.target.closest("[data-transaction-scope]");
     if (scope) {
       const previous = transactionScope;
@@ -845,6 +919,17 @@
     }
   });
   root.addEventListener("click", (event) => {
+    if (event.target.closest("[data-add-product-variant]")) {
+      if (!dashboardData?.access.canManageProducts) return;
+      const list = root.querySelector("[data-product-variant-list]");
+      if (list) list.insertAdjacentHTML("beforeend", variantEditorRow(dashboardData.productOptions.defaults.variant, dashboardData.productOptions.defaults.variant));
+      updateProductStockTotal(); return;
+    }
+    const removeVariant = event.target.closest("[data-remove-product-variant]");
+    if (removeVariant) {
+      if (!dashboardData?.access.canManageProducts) return;
+      removeVariant.closest("[data-product-variant]").remove(); updateProductStockTotal(); return;
+    }
     const settingsTab = event.target.closest("[data-settings-tab]");
     if (settingsTab) {
       const selected = settingsTab.dataset.settingsTab;
@@ -881,6 +966,8 @@
     }
   });
   root.addEventListener("input", (event) => {
+    if (event.target.closest("#product-catalog")) applyProductFilters();
+    if (event.target.matches('[name="variantStock"]')) updateProductStockTotal();
     if (event.target.matches("[data-dashboard-search],[data-customer-account-search]")) applyWorkspaceFilters();
   });
   setInterval(() => { void refreshDashboard(null, null, { background: true }); }, 15000);
