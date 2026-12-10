@@ -8,6 +8,7 @@ const {
 const paymongo = require("./paymongo");
 const productData = require("../db/products");
 const customerDirectoryData = require("../db/customer-directory");
+const walkInSalesData = require("../db/walk-in-sales");
 let inventoryData;
 function inventoryDataLayer() {
   if (!inventoryData) inventoryData = require("../db/inventory");
@@ -308,6 +309,7 @@ async function dashboard(pool, user, transactionScope = "all") {
     activityRows = logs;
   }
   const inventory = await inventoryDataLayer().loadInventory(pool, storeSettings);
+  const walkInSalesWorkspace = await walkInSalesData.loadWorkspaceData(pool, storeSettings);
   return {
     ...inventory,
     transactionScope,
@@ -322,6 +324,7 @@ async function dashboard(pool, user, transactionScope = "all") {
     storeSettings: privateAccess ? storeSettings : undefined,
     customers: customers.map((row) => ({ ...row, id: Number(row.id), orderCount: Number(row.orderCount), lifetimeSpend: Number(row.lifetimeSpend) })),
     customerDirectory: customerDirectoryResult.customers, customerFilterOptions: customerDirectoryResult.filterOptions,
+    ...walkInSalesWorkspace,
     stockMovements: movements.map((row) => ({ ...row, id: Number(row.id), quantityDelta: Number(row.quantityDelta) })),
     inquiries, topProducts: topProducts.map((row) => ({ ...row, unitsOrdered: Number(row.unitsOrdered) })),
     dailyRevenue: dailyRevenue.map((row) => ({ ...row, revenue: Number(row.revenue) })), staff, sellers, customerAccounts, activity: activityRows
@@ -1153,6 +1156,15 @@ async function dispatchApi(request, response, url, pool) {
       return json(response, 201, { ok: true, customer });
     } catch (error) {
       if (error.code === "ER_DUP_ENTRY" || error.code === "23505") return fail(response, 409, "A customer already uses that email address.", "customer_email_in_use");
+      throw error;
+    }
+  }
+  if (method === "POST" && route === "/api/walk-in-sales") {
+    try {
+      const sale = await walkInSalesData.createWalkInSale(pool, user, await readJson(request));
+      return json(response, 201, { ok: true, sale });
+    } catch (error) {
+      if (error.statusCode) return fail(response, error.statusCode, error.message, "invalid_walk_in_sale");
       throw error;
     }
   }

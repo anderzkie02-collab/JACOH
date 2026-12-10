@@ -3,6 +3,7 @@
   const titles = { "/sign-in": "Account access — JACOH Apparel", "/sign-up": "Create account — JACOH Apparel", "/forgot-password": "Reset customer password — JACOH Apparel", "/reset-password": "Choose a new password — JACOH Apparel", "/seller": "Staff Portal — JACOH Apparel", "/staff": "Staff Portal — JACOH Apparel", "/owner": "Admin Portal — JACOH Apparel" };
   const api = window.JacohAPI;
   let dashboardData = null;
+  let pendingWalkInSaleDraft = null;
   let olapData = null;
   let transactionScope = null;
   let activeInventoryTab = "inventory-list";
@@ -55,7 +56,7 @@
     customers: "Review customer history from completed store activity.",
     staff: "Manage Staff accounts and workspace access.",
     products: "Review product listings.",
-    sales: "Sales workflow.",
+    sales: "Record and review walk-in sales.",
     profile: "Your account details.",
     "store-settings": "Store configuration.",
     "stock-records": "Review inventory receipts and order stock movements.",
@@ -522,6 +523,191 @@
         '<td><button class="table-action" type="button" data-action="view-customer" data-id="' + esc(item.key) + '">VIEW ↗</button></td></tr>';
     }).join("");
   }
+  function salesPanel(data) {
+    const sales = Array.isArray(data.walkInSales) ? data.walkInSales : [];
+    const paymentFilters = [{ value: "", label: "All payment methods" }, ...(data.walkInPaymentFilters || [])];
+    const rows = sales.map((sale) => {
+      const saleDay = sale.createdAt
+        ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(sale.createdAt))
+        : "";
+      const itemText = sale.items.map((item) => item.itemName + " · " + item.quantity).join(", ");
+      const searchable = [sale.saleId, sale.customerName].join(" ").toLowerCase();
+      return '<tr data-walk-in-sale-row data-sale-search="' + esc(searchable) + '" data-sale-date="' + esc(saleDay) + '" data-sale-payment="' + esc(sale.paymentMethod) + '">' +
+        '<td>' + esc(sale.saleId) + '</td><td>' + esc(sale.customerName) + '</td><td>' + esc(dateTime(sale.createdAt)) + '</td>' +
+        '<td>' + esc(itemText) + '</td><td>' + esc(sale.paymentLabel) + '</td><td>' + money(sale.total) + '</td>' +
+        '<td><button class="table-action" type="button" data-action="print-walk-in-sale" data-id="' + esc(sale.saleId) + '">PRINT ↗</button></td></tr>';
+    }).join("");
+    return '<section class="dashboard-panel table-panel module-panel" id="sales">' +
+      '<div class="panel-heading panel-heading-table"><div><div class="eyebrow">IN-STORE TRANSACTIONS</div><h2>WALK-IN SALES</h2><p class="panel-footnote">Record and review walk-in sales.</p></div>' +
+      '<button class="panel-link" type="button" data-action="new-walk-in-sale">NEW WALK-IN SALE ↗</button></div>' +
+      '<div class="product-catalog-filters">' +
+      formField("walkInSaleSearch", "SEARCH SALE ID OR CUSTOMER", { type: "search", required: false, placeholder: "Search sale ID or customer" }) +
+      formField("walkInSaleDate", "DATE", { type: "date", required: false }) +
+      selectField("walkInSalePayment", "PAYMENT METHOD", paymentFilters, "", false) +
+      '</div><div class="table-scroll"><table><thead><tr><th>SALE ID</th><th>CUSTOMER</th><th>DATE</th><th>ITEMS</th><th>PAYMENT</th><th>TOTAL</th><th>ACTION</th></tr></thead><tbody>' +
+      rows + '</tbody></table></div>' +
+      '<p class="empty-table" data-walk-in-sales-empty ' + (sales.length ? "hidden" : "") + '>' +
+      (sales.length ? "No walk-in sales match these filters." : "No walk-in sales recorded.") + '</p>' +
+      '<div class="panel-footnote">Walk-in sales are stored separately from customer online orders. ' + sales.length + ' records.</div></section>';
+  }
+
+  function walkInSaleItemRow(selectedVariantId, quantityValue) {
+    const defaults = dashboardData?.walkInSaleDefaults || {};
+    const variants = (dashboardData?.products || []).flatMap((product) =>
+      (product.variants || []).map((variant) => ({
+        id: variant.id,
+        label: product.name + " · " + variant.color + " / " + variant.size + " · " + variant.sku + " · " + variant.stock + " on hand"
+      }))
+    );
+    const selected = String(selectedVariantId || "");
+    const quantity = quantityValue === undefined || quantityValue === null || quantityValue === ""
+      ? defaults.defaultQuantity
+      : quantityValue;
+    const options = variants.map((variant) =>
+      '<option value="' + esc(variant.id) + '" ' + (String(variant.id) === selected ? "selected" : "") + '>' + esc(variant.label) + '</option>'
+    ).join("");
+    const placeholder = variants.length ? "Select a product variant" : "No active variants available";
+    return '<div class="stock-order-item-row" data-walk-in-sale-item>' +
+      '<label class="auth-field">PRODUCT / VARIANT<select name="variantId" required><option value="">' + esc(placeholder) + '</option>' + options + '</select></label>' +
+      '<label class="auth-field">QUANTITY<input name="quantity" type="number" min="' + esc(defaults.minQuantity) + '" max="' + esc(defaults.maxQuantity) + '" step="' + esc(defaults.step) + '" value="' + esc(quantity) + '" required /></label>' +
+      '<button type="button" class="panel-link" data-remove-walk-in-sale-item>REMOVE ITEM ↗</button></div>';
+  }
+
+  function openWalkInSaleForm(draft = {}) {
+    const defaults = dashboardData?.walkInSaleDefaults || {};
+    const customers = dashboardData?.walkInCustomers || [];
+    const paymentOptions = dashboardData?.walkInPaymentOptions || [];
+    const customerOptions = [{ value: "", label: customers.length ? "Select a walk-in customer" : "No walk-in customers available" }]
+      .concat(customers.map((customer) => ({
+        value: customer.customerId,
+        label: customer.name + (customer.phone ? " · " + customer.phone : "")
+      })));
+    const selectedPayment = draft.paymentMethod || paymentOptions[0]?.value || "";
+    const payments = [{ value: "", label: paymentOptions.length ? "Select a payment method" : "No payment methods enabled in Store Settings" }]
+      .concat(paymentOptions);
+    const draftItems = Array.isArray(draft.items) && draft.items.length ? draft.items : [{}];
+    let fields = selectField("customerId", "WALK-IN CUSTOMER", customerOptions, draft.customerId || "", true);
+    if (dashboardData?.access.role === "owner") {
+      fields += '<div class="workspace-form-field"><span>WALK-IN CUSTOMER</span><button class="panel-link" type="button" data-action="add-walk-in-customer-for-sale">ADD WALK-IN CUSTOMER ↗</button></div>';
+    }
+    fields += '<div class="workspace-form-field workspace-form-field-wide"><span>ITEMS</span><div data-walk-in-sale-items>' +
+      draftItems.map((item) => walkInSaleItemRow(item.variantId, item.quantity)).join("") +
+      '</div><button type="button" class="panel-link" data-add-walk-in-sale-item>ADD ANOTHER ITEM ↗</button></div>';
+    fields += formField("discount", "DISCOUNT (PHP)", {
+      type: "number", min: defaults.minDiscount, max: defaults.maxDiscount, step: defaults.step,
+      value: draft.discount === undefined ? defaults.defaultDiscount : draft.discount
+    });
+    fields += selectField("paymentMethod", "PAYMENT METHOD", payments, selectedPayment, true);
+    fields += textareaField("notes", "ORDER NOTES", draft.notes || "", "Optional notes for this sale", false, defaults.notesMaxLength);
+    fields += '<div class="table-scroll workspace-form-field-wide" data-walk-in-sale-totals><table><tbody>' +
+      '<tr><th>SUBTOTAL</th><td data-sale-subtotal>' + money(defaults.defaultSubtotal) + '</td></tr>' +
+      '<tr><th>DISCOUNT</th><td data-sale-discount>' + money(defaults.defaultDiscount) + '</td></tr>' +
+      '<tr><th>TOTAL</th><td data-sale-total>' + money(defaults.defaultSubtotal - defaults.defaultDiscount) + '</td></tr>' +
+      '</tbody></table></div>';
+    openWorkspaceForm("sales", "walk-in-sale", "NEW WALK-IN SALE", "Record an in-store sale and update inventory.", fields, "SAVE SALE");
+    const form = root.querySelector('[data-workspace-form="walk-in-sale"]');
+    if (form) updateWalkInSaleTotals(form);
+  }
+
+  function captureWalkInSaleDraft() {
+    const form = root.querySelector('[data-workspace-form="walk-in-sale"]');
+    if (!form) return null;
+    return {
+      customerId: form.elements.customerId.value,
+      discount: form.elements.discount.value,
+      paymentMethod: form.elements.paymentMethod.value,
+      notes: form.elements.notes.value,
+      items: [...form.querySelectorAll("[data-walk-in-sale-item]")].map((row) => ({
+        variantId: row.querySelector('[name="variantId"]').value,
+        quantity: row.querySelector('[name="quantity"]').value
+      }))
+    };
+  }
+
+  function updateWalkInSaleTotals(form) {
+    if (!form || !dashboardData) return;
+    const defaults = dashboardData.walkInSaleDefaults || {};
+    const variants = new Map();
+    for (const product of dashboardData.products || []) {
+      for (const variant of product.variants || []) {
+        variants.set(String(variant.id), { ...variant, productName: product.name, price: Number(product.price) });
+      }
+    }
+    const rows = [...form.querySelectorAll("[data-walk-in-sale-item]")];
+    const requested = new Map();
+    let subtotal = 0;
+    for (const row of rows) {
+      const select = row.querySelector('[name="variantId"]');
+      const quantityField = row.querySelector('[name="quantity"]');
+      const variant = variants.get(String(select.value));
+      const quantity = Number(quantityField.value);
+      const quantityValid = Number.isSafeInteger(quantity) && quantity >= defaults.minQuantity && quantity <= defaults.maxQuantity;
+      quantityField.setCustomValidity(quantityValid ? "" : "Enter a whole-number quantity.");
+      if (!variant || !quantityValid) continue;
+      requested.set(String(variant.id), (requested.get(String(variant.id)) || 0) + quantity);
+      subtotal += variant.price * quantity;
+    }
+    for (const row of rows) {
+      const select = row.querySelector('[name="variantId"]');
+      const quantityField = row.querySelector('[name="quantity"]');
+      const variant = variants.get(String(select.value));
+      if (!variant || quantityField.validationMessage) continue;
+      const totalRequested = requested.get(String(variant.id)) || 0;
+      quantityField.setCustomValidity(totalRequested > Number(variant.stock)
+        ? "Only " + variant.stock + " units of this variant are available."
+        : "");
+    }
+    const discountField = form.elements.discount;
+    const discount = Number(discountField.value);
+    const discountValid = Number.isSafeInteger(discount) && discount >= defaults.minDiscount && discount <= subtotal;
+    discountField.max = String(Math.min(subtotal, defaults.maxDiscount));
+    discountField.setCustomValidity(discountValid ? "" : "Discount cannot exceed the subtotal.");
+    const displayedTotal = discountValid ? subtotal - discount : subtotal;
+    form.querySelector("[data-sale-subtotal]").textContent = money(subtotal);
+    form.querySelector("[data-sale-discount]").textContent = money(discount);
+    form.querySelector("[data-sale-total]").textContent = money(displayedTotal);
+    form.querySelectorAll("[data-remove-walk-in-sale-item]").forEach((button) => { button.disabled = rows.length <= 1; });
+  }
+
+  function applyWalkInSaleFilters() {
+    const term = (root.querySelector('#sales [name="walkInSaleSearch"]')?.value || "").trim().toLowerCase();
+    const dateValue = root.querySelector('#sales [name="walkInSaleDate"]')?.value || "";
+    const payment = root.querySelector('#sales [name="walkInSalePayment"]')?.value || "";
+    const rows = [...root.querySelectorAll("[data-walk-in-sale-row]")];
+    rows.forEach((row) => {
+      row.hidden = (term && !row.dataset.saleSearch.includes(term)) ||
+        (dateValue && row.dataset.saleDate !== dateValue) ||
+        (payment && row.dataset.salePayment !== payment);
+    });
+    const empty = root.querySelector("[data-walk-in-sales-empty]");
+    if (empty) empty.hidden = rows.length > 0 && rows.some((row) => !row.hidden);
+  }
+
+  function printWalkInSale(saleId) {
+    const sale = dashboardData?.walkInSales?.find((item) => String(item.saleId) === String(saleId));
+    if (!sale) return notify("That walk-in sale could not be found.", "workspace-message");
+    const receipt = dashboardData.walkInReceipt || {};
+    const itemRows = sale.items.map((item) =>
+      '<tr><td>' + esc(item.itemName) + '<br><small>' + esc(item.selectedColor) + ' / ' + esc(item.selectedSize) + ' · ' + esc(item.sku) + '</small></td>' +
+      '<td>' + esc(item.quantity) + '</td><td>' + money(item.lineTotal) + '</td></tr>'
+    ).join("");
+    const html = '<!doctype html><html><head><meta charset="utf-8"><title>' + esc(sale.saleId) + '</title>' +
+      '<style>body{font:14px Arial,sans-serif;color:#111;margin:24px}h1,h2,p{margin:0 0 10px}h1{font-size:20px}small{color:#555}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{text-align:left;padding:7px 4px;border-bottom:1px solid #ccc}td:last-child,th:last-child{text-align:right}.total{font-size:18px;font-weight:bold}.footer{margin-top:22px}</style></head><body>' +
+      '<h1>' + esc(receipt.header) + '</h1><p>WALK-IN SALE · ' + esc(sale.saleId) + '</p><p>' + esc(dateTime(sale.createdAt)) + '</p>' +
+      '<p>Customer: ' + esc(sale.customerName) + '</p><p>Recorded by: ' + esc(sale.recordedByName) + '</p><p>Payment: ' + esc(sale.paymentLabel) + '</p>' +
+      '<table><thead><tr><th>ITEM</th><th>QTY</th><th>TOTAL</th></tr></thead><tbody>' + itemRows + '</tbody></table>' +
+      '<p>Subtotal: ' + money(sale.subtotal) + '</p><p>Discount: ' + money(sale.discount) + '</p><p class="total">Total: ' + money(sale.total) + '</p>' +
+      (sale.notes ? '<p>Notes: ' + esc(sale.notes) + '</p>' : '') + '<p class="footer">' + esc(receipt.footer) + '</p></body></html>';
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) return notify("Allow pop-ups to print the receipt.", "workspace-message");
+    printWindow.opener = null;
+    printWindow.document.open();
+    printWindow.document.write(html);
+    printWindow.document.close();
+    printWindow.focus();
+    printWindow.print();
+  }
+
   function customersPanel(customers, filterOptions = {}, transactionScope = "live") {
     const statuses = Array.isArray(filterOptions.statuses) ? filterOptions.statuses : [];
     const types = Array.isArray(filterOptions.types) ? filterOptions.types : [];
@@ -855,6 +1041,7 @@
       <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"STAFF"}</div><h1>DASHBOARD</h1><p>${isOwner?"Your store activity at a glance.":`${esc(data.user.name)} · your staff workspace.`}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div class="transaction-sync-tools"><button class="panel-link" type="button" data-action="refresh-dashboard">REFRESH ↻</button><span data-sync-status role="status">Updated ${esc(dateTime(data.generatedAt))} · auto refresh every 15 seconds</span></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>
       <section class="metric-grid" aria-label="Live business metrics">${statCard("ORDER VALUE",money(metric.grossSales),"All recorded payments, including test mode","₱")}${statCard("ORDERS",metric.orders,"All recorded order transactions","↗")}${statCard("CUSTOMERS",metric.customers,"Customers with orders","♙")}${isOwner ? statCard("INQUIRIES",metric.inquiries,"Awaiting resolution","!") : statCard("PRODUCTS",data.products.length,"Active listings","⬡")}</section>
       ${isOwner ? `<div class="dashboard-grid dashboard-grid-main"><section class="dashboard-panel sales-panel" id="reports"><div class="panel-heading"><div><div class="eyebrow">ORDER VALUE OVERVIEW</div><h2>All payment activity</h2></div><button type="button" class="panel-link" data-action="download-report">DOWNLOAD CSV ↗</button></div><div class="sales-total"><strong>${money(metric.grossSales)}</strong></div>${chartMarkup(data.dailyRevenue)}<div class="chart-foot"><span>LAST 30 DAYS AVAILABLE IN CSV</span><span>ALL RECORDED TRANSACTIONS</span><span>PHP</span></div></section><section class="dashboard-panel quick-panel"><div class="panel-heading"><div><div class="eyebrow">TOP ORDERED PRODUCTS</div><h2>By order quantity</h2></div><a href="#orders" class="panel-link">VIEW ORDERS ↗</a></div>${topProducts}</section></div>` : ""}
+      ${salesPanel(data)}
       <section class="dashboard-panel table-panel" id="orders"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">${isOwner?"ADMIN / STORE ACTIVITY":"STAFF / STORE ACTIVITY"}</div><h2>RECENT ORDERS</h2></div><div class="table-tools"><input type="search" data-dashboard-search placeholder="Search orders" aria-label="Search orders" /></div></div><div class="order-filters" role="group" aria-label="Filter orders"><button class="active" type="button" data-order-filter="all">ALL</button><button type="button" data-order-filter="to_pack">TO PACK</button><button type="button" data-order-filter="processing">PROCESSING</button><button type="button" data-order-filter="completed">COMPLETED</button></div><div class="table-scroll"><table><thead><tr><th>ORDER</th><th>PIECE</th><th>CUSTOMER</th><th>TOTAL</th><th>STATUS</th><th>UPDATE</th></tr></thead><tbody>${orderRows(data.orders)}</tbody></table></div><div class="panel-footnote">ORDERS AND INVENTORY UPDATE LIVE</div></section>
       ${productCatalogPanel(data)}${inventoryPanel(data)}
       ${isOwner ? `${customersPanel(data.customerDirectory || [], data.customerFilterOptions || {})}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile)}
@@ -982,6 +1169,9 @@
         customerSearch: root.querySelector('#customers [name="customerSearch"]')?.value || "",
         customerStatus: root.querySelector('#customers [name="customerStatus"]')?.value || "",
         customerType: root.querySelector('#customers [name="customerType"]')?.value || "",
+        walkInSaleSearch: root.querySelector('#sales [name="walkInSaleSearch"]')?.value || "",
+        walkInSaleDate: root.querySelector('#sales [name="walkInSaleDate"]')?.value || "",
+        walkInSalePayment: root.querySelector('#sales [name="walkInSalePayment"]')?.value || "",
         customerProfileKey: root.querySelector("[data-customer-profile-slot]")?.dataset.customerKey || "",
         filter: root.querySelector("[data-order-filter].active")?.dataset.orderFilter || "all",
         olap: [...(root.querySelector("[data-olap-filter-form]")?.elements || [])].filter((field) => field.name).map((field) => [field.name, field.value]),
@@ -1005,6 +1195,10 @@
         if (field) field.value = value;
       }
       root.querySelectorAll("[data-order-filter]").forEach((button) => { button.classList.toggle("active", button.dataset.orderFilter === state.filter); });
+      for (const [name, value] of Object.entries({ walkInSaleSearch: state.walkInSaleSearch, walkInSaleDate: state.walkInSaleDate, walkInSalePayment: state.walkInSalePayment })) {
+        const field = root.querySelector('#sales [name="' + name + '"]');
+        if (field && value) field.value = value;
+      }
       for (const [name,value] of Object.entries(state.productFilters)) {
         const field = root.querySelector('#product-catalog [name="' + name + '"]');
         if (field && value) field.value = value;
@@ -1019,6 +1213,7 @@
       applyInventoryFilters();
       root.querySelector('[data-settings-tab="' + state.settingsTab + '"]')?.click();
       applyWorkspaceFilters();
+      applyWalkInSaleFilters();
       if (state.customerProfileKey && currentPanel === "customers") await openCustomerProfile(state.customerProfileKey);
       const main = root.querySelector(".workspace-main");
       if (main) main.scrollTop = state.scroll;
@@ -1063,7 +1258,9 @@
     if (olapForm) { event.preventDefault(); if (olapForm.reportValidity()) await loadOlap(false); return; }
     const form = event.target.closest("[data-workspace-form]");
     if (!form) return;
-    event.preventDefault(); if (!form.reportValidity()) return;
+    event.preventDefault();
+    if (form.dataset.workspaceForm === "walk-in-sale") updateWalkInSaleTotals(form);
+    if (!form.reportValidity()) return;
     if (!dashboardData?.access.forms.includes(form.dataset.workspaceForm)) { selectWorkspacePanel("overview", true); notify("Access denied", "workspace-message"); return; }
     const submit = form.querySelector('[type="submit"]'); if (submit) submit.disabled = true;
     const values = Object.fromEntries(new FormData(form).entries());
@@ -1129,10 +1326,25 @@
         await refreshDashboard("Inquiry saved.", "inquiries"); return;
       }
       if (form.dataset.workspaceForm === "walk-in-customer") {
-        await api.request("/api/customers", { method: "POST", body: JSON.stringify({
+        const created = await api.request("/api/customers", { method: "POST", body: JSON.stringify({
           name: values.name, phone: values.phone, email: values.email || "", deliveryAddress: values.deliveryAddress
         }) });
-        await refreshDashboard("Walk-in customer saved.", "customers"); return;
+        const saleDraft = pendingWalkInSaleDraft;
+        pendingWalkInSaleDraft = null;
+        await refreshDashboard("Walk-in customer saved.", saleDraft ? "sales" : "customers");
+        if (saleDraft) openWalkInSaleForm({ ...saleDraft, customerId: created.customer.id });
+        return;
+      }
+      if (form.dataset.workspaceForm === "walk-in-sale") {
+        const items = [...form.querySelectorAll("[data-walk-in-sale-item]")].map((row) => ({
+          variantId: row.querySelector('[name="variantId"]').value,
+          quantity: Number(row.querySelector('[name="quantity"]').value)
+        }));
+        const result = await api.request("/api/walk-in-sales", { method: "POST", body: JSON.stringify({
+          customerId: Number(values.customerId), items, discount: Number(values.discount),
+          paymentMethod: values.paymentMethod, notes: values.notes
+        }) });
+        await refreshDashboard("Walk-in sale " + result.sale.saleId + " saved. Inventory updated.", "sales"); return;
       }
       if (form.dataset.workspaceForm === "customer-suspension") {
         const permanent = values.suspensionType === "permanent";
@@ -1153,7 +1365,10 @@
       if (action === "refresh-dashboard") { await refreshDashboard("Transaction data refreshed."); return; }
       if (action === "jump-orders") { selectWorkspacePanel("orders", true); return; }
       if (action === "close-form") { closeWorkspaceForm(); return; }
-      if (action === "add-walk-in-customer") { openWalkInCustomerForm(); return; }
+      if (action === "add-walk-in-customer") { pendingWalkInSaleDraft = null; openWalkInCustomerForm(); return; }
+      if (action === "new-walk-in-sale") { pendingWalkInSaleDraft = null; openWalkInSaleForm(); return; }
+      if (action === "add-walk-in-customer-for-sale") { pendingWalkInSaleDraft = captureWalkInSaleDraft(); openWalkInCustomerForm(); return; }
+      if (action === "print-walk-in-sale") { printWalkInSale(button.dataset.id); return; }
       if (action === "view-customer") { await openCustomerProfile(button.dataset.id); return; }
       if (action === "back-customer-directory") {
         const slot = root.querySelector("[data-customer-profile-slot]");
@@ -1219,6 +1434,9 @@
     if (event.target.closest("#product-catalog")) applyProductFilters();
     if (event.target.closest("#inventory")) applyInventoryFilters();
     if (event.target.closest("#customers")) applyWorkspaceFilters();
+    if (event.target.closest("#sales")) applyWalkInSaleFilters();
+    const saleForm = event.target.closest('[data-workspace-form="walk-in-sale"]');
+    if (saleForm) updateWalkInSaleTotals(saleForm);
     const suspensionType = event.target.closest('[name="suspensionType"]');
     if (suspensionType) {
       const durationField = root.querySelector("[data-suspension-duration]");
@@ -1237,6 +1455,27 @@
     }
   });
   root.addEventListener("click", (event) => {
+    const addWalkInSaleItem = event.target.closest("[data-add-walk-in-sale-item]");
+    if (addWalkInSaleItem) {
+      if (!dashboardData?.access.forms.includes("walk-in-sale")) return;
+      const form = root.querySelector('[data-workspace-form="walk-in-sale"]');
+      const list = form?.querySelector("[data-walk-in-sale-items]");
+      if (list) {
+        list.insertAdjacentHTML("beforeend", walkInSaleItemRow("", dashboardData.walkInSaleDefaults.defaultQuantity));
+        updateWalkInSaleTotals(form);
+      }
+      return;
+    }
+    const removeWalkInSaleItem = event.target.closest("[data-remove-walk-in-sale-item]");
+    if (removeWalkInSaleItem) {
+      const form = removeWalkInSaleItem.closest('[data-workspace-form="walk-in-sale"]');
+      const items = form?.querySelectorAll("[data-walk-in-sale-item]") || [];
+      if (items.length > 1) {
+        removeWalkInSaleItem.closest("[data-walk-in-sale-item]").remove();
+        updateWalkInSaleTotals(form);
+      }
+      return;
+    }
     const inventoryTab = event.target.closest("[data-inventory-tab]");
     if (inventoryTab) { setInventoryTab(inventoryTab.dataset.inventoryTab); return; }
     if (event.target.closest("[data-add-stock-order-item]")) {
@@ -1303,6 +1542,9 @@
     if (event.target.closest("#inventory")) applyInventoryFilters();
     if (event.target.matches('[name="variantStock"]')) updateProductStockTotal();
     if (event.target.matches('[data-dashboard-search],[data-customer-account-search],#customers [name="customerSearch"]')) applyWorkspaceFilters();
+    const saleForm = event.target.closest('[data-workspace-form="walk-in-sale"]');
+    if (saleForm) updateWalkInSaleTotals(saleForm);
+    if (event.target.closest("#sales")) applyWalkInSaleFilters();
   });
   setInterval(() => { void refreshDashboard(null, null, { background: true }); }, 15000);
   window.addEventListener("focus", () => { void refreshDashboard(null, null, { background: true }); });
