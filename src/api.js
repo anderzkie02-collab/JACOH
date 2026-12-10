@@ -1258,8 +1258,8 @@ async function dispatchApi(request, response, url, pool) {
     if (trackingNumber.length > 120) return fail(response, 400, "Tracking number must be 120 characters or fewer.", "invalid_tracking_number");
     if (!next && !hasCourier && !trackingNumber) return fail(response, 400, "Choose an order update.", "missing_order_update");
     const [rows] = sharesStoreData(user)
-      ? await pool.execute("SELECT status,payment_method paymentMethod,tracking_number trackingNumber,courier_name courierName,1 seller_count FROM orders WHERE id=? LIMIT 1", [orderStatus[1]])
-      : await pool.execute("SELECT o.status,o.payment_method paymentMethod,o.tracking_number trackingNumber,o.courier_name courierName,COUNT(DISTINCT i.seller_id) seller_count FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.id=? AND EXISTS (SELECT 1 FROM order_items mine WHERE mine.order_id=o.id AND mine.seller_id=?) GROUP BY o.id,o.status,o.payment_method,o.tracking_number,o.courier_name LIMIT 1", [orderStatus[1], user.id]);
+      ? await pool.execute("SELECT status,payment_method paymentMethod,tracking_number trackingNumber,courier_name courierName,logistics_provider logisticsProvider,1 seller_count FROM orders WHERE id=? LIMIT 1", [orderStatus[1]])
+      : await pool.execute("SELECT o.status,o.payment_method paymentMethod,o.tracking_number trackingNumber,o.courier_name courierName,o.logistics_provider logisticsProvider,COUNT(DISTINCT i.seller_id) seller_count FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.id=? AND EXISTS (SELECT 1 FROM order_items mine WHERE mine.order_id=o.id AND mine.seller_id=?) GROUP BY o.id,o.status,o.payment_method,o.tracking_number,o.courier_name,o.logistics_provider LIMIT 1", [orderStatus[1], user.id]);
     if (!rows.length) return fail(response, 404, "Order not found.", "order_not_found");
     if (user.account_type !== "owner" && Number(rows[0].seller_count) > 1) return fail(response, 403, "Only the store owner can update a multi-seller order.", "mixed_seller_order");
     const current = rows[0].status;
@@ -1274,9 +1274,10 @@ async function dispatchApi(request, response, url, pool) {
     if (hasCourier) {
       const settings = await readStoreSettings(pool);
       const configured = (settings.couriers || []).find(courier => courier.name.toLowerCase() === requestedCourier.toLowerCase());
-      const sameExisting = String(rows[0].courierName || "").toLowerCase() === requestedCourier.toLowerCase();
+      const existingCourierName = rows[0].courierName || logisticsName(rows[0].logisticsProvider);
+      const sameExisting = String(existingCourierName || "").toLowerCase() === requestedCourier.toLowerCase();
       if (!configured && !sameExisting) return fail(response, 400, "Choose a courier from Store Settings > Delivery.", "invalid_courier");
-      courierName = configured?.name || rows[0].courierName;
+      courierName = configured?.name || rows[0].courierName || null;
     }
     const connection = await pool.getConnection();
     try {
