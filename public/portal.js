@@ -1338,6 +1338,7 @@ function dashboardSalesChart(values, periodLabel) {
       const currentPanel = (navigationVersion === workspaceNavigationSequence && selectedPanel) || root.dataset.activeWorkspacePanel || "overview";
       const state = {
         globalSearch: root.querySelector("[data-global-search]")?.value || "",
+        notificationsOpen: root.querySelector("#dashboard-notifications")?.hidden === false,
         productFilters: Object.fromEntries(["productSearch","productCategory","productStatus","productSort"].map(name => [name, root.querySelector('#product-catalog [name="' + name + '"]')?.value || ""])),
         inventoryTab: root.querySelector("[data-inventory-tab].active")?.dataset.inventoryTab || activeInventoryTab,
         inventoryFilters: Object.fromEntries(["inventorySearch","inventoryCategory","inventorySize","inventorySupplier","inventoryStatus","receiptSearch","receiptSupplier","receiptFrom","receiptTo","receiptSize"].map(name => [name, root.querySelector('#inventory [name="' + name + '"]')?.value || ""])),
@@ -1364,6 +1365,12 @@ function dashboardSalesChart(values, periodLabel) {
       olapData = null;
       root.innerHTML = dashboard(data);
       root.dataset.olapInitialized = "false";
+      if (state.notificationsOpen) {
+        const notificationPanel = root.querySelector("#dashboard-notifications");
+        const notificationButton = root.querySelector('[data-action="toggle-notifications"]');
+        if (notificationPanel) notificationPanel.hidden = false;
+        notificationButton?.setAttribute("aria-expanded", "true");
+      }
       for (const [name, value] of state.olap) {
         const field = root.querySelector("[data-olap-filter-form]")?.elements.namedItem(name);
         if (field) field.value = value;
