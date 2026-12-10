@@ -507,3 +507,53 @@ body.customer-inquiries-active > :not(#customer-inquiries-page) { display: none 
 .transaction-sync-tools select { max-width:100%; padding:8px; color:inherit; background:transparent; border:1px solid var(--border, #d9d7cf); font:inherit; }
 .transaction-sync-tools [data-sync-status] { font-size:11px; color:var(--muted, #68665f); }
 .transaction-sync-tools p { flex-basis:100%; margin:0; font-size:12px; line-height:1.5; }
+
+/* Store Settings controls use the same restrained portal palette with clear, usable targets. */
+#store-settings [data-settings-tab] {
+  min-height: 34px;
+  padding: 8px 12px;
+  font-size: 9px;
+  letter-spacing: .08em;
+}
+#store-settings [data-settings-form] {
+  justify-items: start;
+}
+#store-settings [data-settings-form] > .panel-link,
+#store-settings [data-courier-row] > .panel-link {
+  display: inline-flex;
+  min-width: 112px;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  border: 1px solid #d2d0c8;
+  color: #45492a;
+  background: #eaecd9;
+  font-size: 9px;
+  letter-spacing: .08em;
+  text-align: center;
+}
+#store-settings [data-settings-form] > .panel-link:hover,
+#store-settings [data-courier-row] > .panel-link:hover {
+  color: #1b1d18;
+  background: #dfe3c7;
+}
+#store-settings [data-settings-form="delivery"] [data-courier-row] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(130px, 1fr)) auto;
+  align-items: end;
+  gap: 12px;
+  padding: 12px 0;
+}
+#store-settings [data-settings-form="delivery"] > [data-add-courier] {
+  margin-right: 8px;
+}
+@media (max-width: 640px) {
+  #store-settings [data-settings-form="delivery"] [data-courier-row] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #store-settings [data-courier-row] > .panel-link {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
