@@ -29,8 +29,9 @@ const transitions = {
 const statusLabels = { awaiting_payment: "Awaiting payment", to_pack: "To pack", processing: "Processing", ready_to_ship: "Ready to ship", out_for_delivery: "Out for delivery", completed: "Completed", cancelled: "Cancelled" };
 const adminOrderStatusGroups = [
   { value: "placed", label: "Placed", statuses: ["awaiting_payment", "to_pack"] },
-  { value: "packed", label: "Packed", statuses: ["processing", "ready_to_ship"] },
-  { value: "shipped", label: "Shipped", statuses: ["out_for_delivery"] },
+  { value: "packed", label: "Packed", statuses: ["processing"] },
+  { value: "ready_to_ship", label: "Ready to Ship", statuses: ["ready_to_ship"] },
+  { value: "out_for_delivery", label: "Out for Delivery", statuses: ["out_for_delivery"] },
   { value: "delivered", label: "Delivered", statuses: ["completed"] },
   { value: "cancelled", label: "Cancelled", statuses: ["cancelled"] }
 ];
