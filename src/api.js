@@ -300,10 +300,10 @@ async function loadOwnerDashboardData(pool, selectedPeriod) {
     itemsSold: Number(row.items_sold)
   }]));
   const [dayRows] = await pool.execute(
-    salesCte + ", calendar AS (SELECT generate_series(" + period.startSql + "::date,CURRENT_DATE::date,INTERVAL '1 day')::date day) " +
-      "SELECT calendar.day::text day,COALESCE(SUM(s.revenue),0) revenue FROM calendar " +
-      "LEFT JOIN completed_sales s ON s.created_at>=calendar.day AND s.created_at<calendar.day+INTERVAL '1 day' " +
-      "GROUP BY calendar.day ORDER BY calendar.day"
+    salesCte + ", calendar AS (SELECT generate_series(" + period.startSql + "::date,CURRENT_DATE::date,INTERVAL '1 day')::date AS sales_date) " +
+      "SELECT calendar.sales_date::text AS sales_date,COALESCE(SUM(s.revenue),0) revenue FROM calendar " +
+      "LEFT JOIN completed_sales s ON s.created_at>=calendar.sales_date AND s.created_at<calendar.sales_date+INTERVAL '1 day' " +
+      "GROUP BY calendar.sales_date ORDER BY calendar.sales_date"
   );
   const start = period.startSql;
   const [categoryRows] = await pool.execute(
@@ -332,7 +332,7 @@ async function loadOwnerDashboardData(pool, selectedPeriod) {
     selectedPeriod: period.key,
     periodOptions: DASHBOARD_PERIODS.map(({key,label}) => ({value:key,label})),
     periodMetrics,
-    salesOverTime: dayRows.map(row => ({day:String(row.day).slice(0,10),revenue:Number(row.revenue)})),
+    salesOverTime: dayRows.map(row => ({day:String(row.sales_date).slice(0,10),revenue:Number(row.revenue)})),
     salesByCategory: categoryRows.map(row => ({category:row.category,unitsSold:Number(row.units_sold)})),
     topProducts: productRows.map(row => ({productId:row.product_id,name:row.name,unitsSold:Number(row.units_sold)})),
     recentOrders: recentRows.map(row => ({id:row.id,customerName:row.customer_name,createdAt:row.created_at,channel:row.channel,total:Number(row.total),statusLabel:row.channel==="Online" ? (adminOrderStatusLabelByRaw[row.status] || row.status) : "Recorded"}))
