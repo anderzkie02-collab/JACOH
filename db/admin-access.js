@@ -20,7 +20,7 @@ const definitions = [
 ];
 const aliases = { dashboard: "overview", product: "products", customer: "customers", users: "staff", "customer-feedback": "inquiries", "activity-logs": "activity", settings: "store-settings" };
 const panelId = value => aliases[value] || value;
-const commonActions = ["logout", "refresh-dashboard", "jump-orders", "close-form", "change-password", "profile", "new-walk-in-sale", "print-walk-in-sale", "advance-order", "cancel-order", "edit-order-delivery"];
+const commonActions = ["logout", "refresh-dashboard", "jump-orders", "close-form", "change-password", "profile", "new-walk-in-sale", "print-walk-in-sale", "advance-order", "cancel-order", "edit-order-delivery", "toggle-notifications", "global-search-result"];
 const ownerActions = ["add-walk-in-customer", "add-walk-in-customer-for-sale", "view-customer", "back-customer-directory", "copy-credentials", "download-report", "refresh-olap", "download-olap-report", "restock-pick", "restock", "edit-product", "archive-product", "restore-product", "add-product", "invite-staff", "reset-staff-password", "toggle-staff", "suspend-customer", "enable-customer", "clear-expired-suspension", "reply-inquiry", "new-inquiry", "add-stock-order", "add-supplier", "add-inventory-receipt", "receive-stock-order", "cancel-stock-order"];
 function workspaceAccess(user) {
   const role = roleOf(user);
@@ -42,7 +42,7 @@ function canCallAdminApi(user, method, route) {
   const role = roleOf(user);
   if (role === "owner") return true;
   if (role !== "staff") return false;
-  if (method === "GET" && ["/api/dashboard", "/api/orders", "/api/admin/access", "/api/admin/profile"].includes(route)) return true;
+  if (method === "GET" && ["/api/dashboard", "/api/orders", "/api/admin/access", "/api/admin/profile", "/api/admin/search"].includes(route)) return true;
   if (method === "POST" && route === "/api/walk-in-sales") return true;
   return method === "PATCH" && /^\/api\/orders\/[A-Z0-9-]+\/status$/i.test(route);
 }
