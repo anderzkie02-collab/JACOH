@@ -22,11 +22,29 @@ const freeDelivery = 3500;
 const deliveryFee = 120;
 const validStatuses = new Set(["awaiting_payment", "to_pack", "processing", "ready_to_ship", "out_for_delivery", "completed", "cancelled"]);
 const transitions = {
-  to_pack: ["processing", "cancelled"], processing: ["ready_to_ship", "cancelled"],
-  ready_to_ship: ["out_for_delivery", "completed"], out_for_delivery: ["completed", "cancelled"],
+  to_pack: ["processing", "cancelled"], processing: ["ready_to_ship", "out_for_delivery", "cancelled"],
+  ready_to_ship: ["out_for_delivery", "cancelled"], out_for_delivery: ["completed"],
   completed: [], cancelled: []
 };
 const statusLabels = { awaiting_payment: "Awaiting payment", to_pack: "To pack", processing: "Processing", ready_to_ship: "Ready to ship", out_for_delivery: "Out for delivery", completed: "Completed", cancelled: "Cancelled" };
+const adminOrderStatusGroups = [
+  { value: "placed", label: "Placed", statuses: ["awaiting_payment", "to_pack"] },
+  { value: "packed", label: "Packed", statuses: ["processing", "ready_to_ship"] },
+  { value: "shipped", label: "Shipped", statuses: ["out_for_delivery"] },
+  { value: "delivered", label: "Delivered", statuses: ["completed"] },
+  { value: "cancelled", label: "Cancelled", statuses: ["cancelled"] }
+];
+const adminOrderStatusByRaw = Object.fromEntries(adminOrderStatusGroups.flatMap(group => group.statuses.map(status => [status, group.value])));
+const adminOrderStatusLabelByRaw = Object.fromEntries(adminOrderStatusGroups.flatMap(group => group.statuses.map(status => [status, group.label])));
+function adminOrderActions(status) {
+  const actions = [];
+  if (status === "to_pack") actions.push({ action: "advance-order", nextStatus: "processing", label: "MARK PACKED ↗" });
+  if (["processing", "ready_to_ship"].includes(status)) actions.push({ action: "advance-order", nextStatus: "out_for_delivery", requiresTracking: true, label: "MARK SHIPPED ↗" });
+  if (status === "out_for_delivery") actions.push({ action: "advance-order", nextStatus: "completed", label: "MARK DELIVERED ↗" });
+  if (["to_pack", "processing", "ready_to_ship"].includes(status)) actions.push({ action: "cancel-order", label: "CANCEL ORDER" });
+  if (!["out_for_delivery", "completed", "cancelled"].includes(status)) actions.push({ action: "edit-order-delivery", label: "CHANGE COURIER" });
+  return actions;
+}
 // Third-party logistics partners a customer can choose from. Edit this list to add or remove couriers.
 const logisticsProviders = [
   { id: "jnt", name: "J&T Express" }, { id: "lbc", name: "LBC Express" }, { id: "flash", name: "Flash Express" },
@@ -226,15 +244,25 @@ async function scopedOrderRows(pool, user, limit = 100, transactionScope = null)
   const scope = (teamWide ? "" : " AND oi.seller_id=?") + (transactionScope ? " AND " + transactionCondition(transactionScope) : "");
   const amount = teamWide ? "o.total" : "SUM(oi.unit_price*oi.quantity)";
   const [rows] = await pool.execute(
-    `SELECT o.id,o.status,o.payment_method paymentMethod,o.payment_status paymentStatus,o.logistics_provider logisticsProvider,${amount} total,o.created_at,c.full_name customer_name,c.email,c.phone,c.address,c.city,c.postal_code,
+    `SELECT o.id,o.status,o.payment_method paymentMethod,o.payment_status paymentStatus,o.logistics_provider logisticsProvider,o.courier_name courierName,o.tracking_number trackingNumber,${amount} total,o.created_at,c.full_name customer_name,c.email,c.phone,c.address,c.city,c.postal_code,
        string_agg(DISTINCT oi.item_name, ', ' ORDER BY oi.item_name) items,
        SUM(oi.quantity) item_quantity
      FROM orders o JOIN customers c ON c.id=o.customer_id JOIN order_items oi ON oi.order_id=o.id
-     WHERE 1=1${scope} GROUP BY o.id,o.status,o.payment_method,o.payment_status,o.logistics_provider,o.subtotal,o.delivery_fee,o.total,o.created_at,c.full_name,c.email,c.phone,c.address,c.city,c.postal_code
+     WHERE 1=1${scope} GROUP BY o.id,o.status,o.payment_method,o.payment_status,o.logistics_provider,o.courier_name,o.tracking_number,o.subtotal,o.delivery_fee,o.total,o.created_at,c.full_name,c.email,c.phone,c.address,c.city,c.postal_code
      ORDER BY o.created_at DESC LIMIT ${Math.min(200, Math.max(1, Number(limit) || 100))}`,
     params
   );
-  return rows.map((row) => ({ ...row, statusLabel: statusLabels[row.status], logisticsName: logisticsName(row.logisticsProvider), total: Number(row.total), itemQuantity: Number(row.item_quantity) }));
+  return rows.map((row) => {
+    const displayCourier = row.courierName || logisticsName(row.logisticsProvider);
+    return {
+      ...row, statusLabel: statusLabels[row.status], adminStatusKey: adminOrderStatusByRaw[row.status] || "placed",
+      adminStatusLabel: adminOrderStatusLabelByRaw[row.status] || statusLabels[row.status],
+      logisticsName: displayCourier, courierName: displayCourier,
+      trackingNumber: row.trackingNumber || "", total: Number(row.total), itemQuantity: Number(row.item_quantity),
+      paymentLabel: row.paymentMethod === "cash_on_delivery" ? "COD · DUE ON DELIVERY" : row.paymentStatus === "paid" ? "PAID ONLINE" : "PAYMENT PENDING",
+      actions: adminOrderActions(row.status)
+    };
+  });
 }
 
 async function dashboard(pool, user, transactionScope = "all") {
@@ -320,6 +348,9 @@ async function dashboard(pool, user, transactionScope = "all") {
     productOptions: productData.PRODUCT_OPTIONS,
     productCategories: [...new Set([...productData.CATEGORIES, ...cleanProducts.map(p => p.category), ...archivedProducts.map(p => p.category)])].sort(),
     products: cleanProducts, archivedProducts, lowStock: cleanProducts.filter((product) => product.stock <= storeSettings.receipt.lowStockThreshold), orders,
+    orderStatusFilters: [{ value: "all", label: "All statuses" }, ...adminOrderStatusGroups.map(({ value, label }) => ({ value, label }))],
+    orderColumnCount: 9, orderTrackingNumberMaxLength: 120,
+    orderCourierOptions: [...new Set([...(storeSettings.couriers || []).map(courier => courier.name), ...orders.map(order => order.logisticsName).filter(Boolean)])].map(name => ({ value: name, label: name })),
     lowStockThreshold: storeSettings.receipt.lowStockThreshold,
     storeSettings: privateAccess ? storeSettings : undefined,
     customers: customers.map((row) => ({ ...row, id: Number(row.id), orderCount: Number(row.orderCount), lifetimeSpend: Number(row.lifetimeSpend) })),
@@ -1218,40 +1249,56 @@ async function dispatchApi(request, response, url, pool) {
 
   const orderStatus = route.match(/^\/api\/orders\/([A-Z0-9-]+)\/status$/i);
   if (method === "PATCH" && orderStatus) {
-    const body = await readJson(request); const next = text(body.status, 24, "Order status");
-    if (!validStatuses.has(next)) return fail(response, 400, "Choose a valid order status.", "invalid_status");
+    const body = await readJson(request);
+    const next = body.status ? text(body.status, 24, "Order status") : null;
+    if (next && !validStatuses.has(next)) return fail(response, 400, "Choose a valid order status.", "invalid_status");
+    const hasCourier = Object.prototype.hasOwnProperty.call(body, "courierName");
+    const requestedCourier = hasCourier ? text(body.courierName, 100, "Courier") : null;
+    const trackingNumber = typeof body.trackingNumber === "string" ? body.trackingNumber.trim() : "";
+    if (trackingNumber.length > 120) return fail(response, 400, "Tracking number must be 120 characters or fewer.", "invalid_tracking_number");
+    if (!next && !hasCourier && !trackingNumber) return fail(response, 400, "Choose an order update.", "missing_order_update");
     const [rows] = sharesStoreData(user)
-      ? await pool.execute("SELECT status,payment_method paymentMethod,1 seller_count FROM orders WHERE id=? LIMIT 1", [orderStatus[1]])
-      : await pool.execute("SELECT o.status,COUNT(DISTINCT i.seller_id) seller_count FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.id=? AND EXISTS (SELECT 1 FROM order_items mine WHERE mine.order_id=o.id AND mine.seller_id=?) GROUP BY o.id,o.status LIMIT 1", [orderStatus[1], user.id]);
+      ? await pool.execute("SELECT status,payment_method paymentMethod,tracking_number trackingNumber,courier_name courierName,1 seller_count FROM orders WHERE id=? LIMIT 1", [orderStatus[1]])
+      : await pool.execute("SELECT o.status,o.payment_method paymentMethod,o.tracking_number trackingNumber,o.courier_name courierName,COUNT(DISTINCT i.seller_id) seller_count FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.id=? AND EXISTS (SELECT 1 FROM order_items mine WHERE mine.order_id=o.id AND mine.seller_id=?) GROUP BY o.id,o.status,o.payment_method,o.tracking_number,o.courier_name LIMIT 1", [orderStatus[1], user.id]);
     if (!rows.length) return fail(response, 404, "Order not found.", "order_not_found");
     if (user.account_type !== "owner" && Number(rows[0].seller_count) > 1) return fail(response, 403, "Only the store owner can update a multi-seller order.", "mixed_seller_order");
-    if (!transitions[rows[0].status].includes(next)) return fail(response, 409, "That order status transition is not allowed.", "invalid_transition");
-    // An out-for-delivery order can be cancelled by the customer (penalty applies) or by the store/courier (no penalty).
-    const cancelledBy = body.cancelledBy === "customer" ? "customer" : body.cancelledBy === "store" ? "store" : "";
-    if (rows[0].status === "out_for_delivery" && next === "cancelled" && !cancelledBy) return fail(response, 400, "Say whether the customer or the store cancelled this out-for-delivery order.", "cancelled_by_required");
-    const penalise = rows[0].status === "out_for_delivery" && next === "cancelled" && cancelledBy === "customer" && rows[0].paymentMethod === "cash_on_delivery";
-    if (!penalise) {
-      const connection = await pool.getConnection();
-      try {
-        await connection.beginTransaction();
-        const [updated] = await connection.execute("UPDATE orders SET status=? WHERE id=? AND status=?", [next, orderStatus[1], rows[0].status]);
-        if (!updated.affectedRows) { await connection.rollback(); return fail(response, 409, "Order changed. Refresh and try again.", "invalid_transition"); }
-        if (next === "cancelled" && rows[0].status !== "out_for_delivery") await productData.returnOrderStock(connection, orderStatus[1]);
-        await activity(connection, user.id, "order.status", orderStatus[1] + " → " + next + (cancelledBy ? " (cancelled by " + cancelledBy + ")" : ""));
-        await connection.commit();
-        return json(response, 200, { ok: true, status: next });
-      } catch (error) { await connection.rollback(); throw error; }
-      finally { connection.release(); }
+    const current = rows[0].status;
+    if (next && !(transitions[current] || []).includes(next)) return fail(response, 409, "That order status transition is not allowed.", "invalid_transition");
+    if ((hasCourier || trackingNumber) && ["out_for_delivery", "completed", "cancelled"].includes(current)) {
+      return fail(response, 409, "Courier and tracking details can only be changed before the order is shipped.", "delivery_locked");
+    }
+    if (next === "out_for_delivery" && !trackingNumber && !String(rows[0].trackingNumber || "").trim()) {
+      return fail(response, 400, "Add a tracking number before marking this order as shipped.", "tracking_required");
+    }
+    let courierName = null;
+    if (hasCourier) {
+      const settings = await readStoreSettings(pool);
+      const configured = (settings.couriers || []).find(courier => courier.name.toLowerCase() === requestedCourier.toLowerCase());
+      const sameExisting = String(rows[0].courierName || "").toLowerCase() === requestedCourier.toLowerCase();
+      if (!configured && !sameExisting) return fail(response, 400, "Choose a courier from Store Settings > Delivery.", "invalid_courier");
+      courierName = configured?.name || rows[0].courierName;
     }
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      const [updated] = await connection.execute("UPDATE orders SET status='cancelled' WHERE id=? AND status='out_for_delivery'", [orderStatus[1]]);
-      if (!updated.affectedRows) { await connection.rollback(); return fail(response, 409, "That order status transition is not allowed.", "invalid_transition"); }
-      const suspension = await applyAutoSuspension(connection, orderStatus[1], user.id);
-      await activity(connection, user.id, "order.status", `${orderStatus[1]} → cancelled (cancelled by customer while out for delivery)`);
+      const updates = [];
+      const params = [];
+      if (next) { updates.push("status=?"); params.push(next); }
+      if (trackingNumber) { updates.push("tracking_number=?"); params.push(trackingNumber); }
+      if (courierName) { updates.push("courier_name=?"); params.push(courierName); }
+      updates.push("updated_at=now()");
+      const [updated] = await connection.execute(
+        `UPDATE orders SET ${updates.join(",")} WHERE id=? AND status=?`,
+        [...params, orderStatus[1], current]
+      );
+      if (!updated.affectedRows) { await connection.rollback(); return fail(response, 409, "Order changed. Refresh and try again.", "invalid_transition"); }
+      if (next === "cancelled") await productData.returnOrderStock(connection, orderStatus[1]);
+      const detail = next
+        ? `${orderStatus[1]} → ${next}`
+        : `${orderStatus[1]} · delivery details updated${courierName ? " · " + courierName : ""}${trackingNumber ? " · " + trackingNumber : ""}`;
+      await activity(connection, user.id, next ? "order.status" : "order.delivery", detail);
       await connection.commit();
-      return json(response, 200, { ok: true, status: next, customerSuspended: Boolean(suspension.applied), suspensionUntil: suspension.until || null, suspensionNote: suspension.reason || "", months: AUTO_SUSPENSION_MONTHS });
+      return json(response, 200, { ok: true, status: next || current, courierName: courierName || rows[0].courierName || "", trackingNumber: trackingNumber || rows[0].trackingNumber || "" });
     } catch (error) { await connection.rollback(); throw error; }
     finally { connection.release(); }
   }

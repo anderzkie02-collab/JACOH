@@ -112,6 +112,8 @@ create table if not exists orders (
     ))
   )
 );
+alter table public.orders add column if not exists tracking_number varchar(120) not null default '';
+alter table public.orders add column if not exists courier_name varchar(100) not null default '';
 create index if not exists idx_orders_status_created on orders (status, created_at);
 create index if not exists idx_orders_customer on orders (customer_id);
 create index if not exists idx_orders_pending_payments on orders (created_at) where payment_method='paymongo' and payment_status='pending' and status='awaiting_payment';

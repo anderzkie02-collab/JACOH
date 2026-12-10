@@ -145,6 +145,24 @@
     const slot = root.querySelector("#workspace-form-slot");
     if (slot) { slot.hidden = true; slot.innerHTML = ""; delete slot.dataset.panel; }
   }
+  function openOrderDeliveryForm(orderId, nextStatus = "", requiresTracking = false) {
+    const order = (dashboardData?.orders || []).find(item => item.id === orderId);
+    if (!order) return notify("That online order could not be found.", "workspace-message");
+    const couriers = [...(dashboardData.orderCourierOptions || [])];
+    const currentCourier = order.courierName || order.logisticsName || "";
+    if (currentCourier && !couriers.some(item => item.value === currentCourier)) couriers.unshift({ value: currentCourier, label: currentCourier + " · current" });
+    const fields = selectField("courierName", "COURIER", couriers, currentCourier, true) +
+      formField("trackingNumber", "TRACKING NUMBER", { value: order.trackingNumber || "", maxlength: dashboardData.orderTrackingNumberMaxLength, required: requiresTracking });
+    openWorkspaceForm(
+      "orders", "order-delivery",
+      requiresTracking ? "MARK ORDER SHIPPED" : "CHANGE ORDER COURIER",
+      requiresTracking ? "Choose the configured courier and enter its tracking number before shipping." : "Courier choices come from Store Settings > Delivery. Courier details lock when the order is shipped.",
+      fields,
+      requiresTracking ? "MARK SHIPPED" : "SAVE COURIER"
+    );
+    const form = root.querySelector('[data-workspace-form="order-delivery"]');
+    if (form) { form.dataset.recordId = orderId; form.dataset.nextStatus = nextStatus; }
+  }
   function openStockForm(productId = "") {
     const products = dashboardData?.products || [];
     const choices = products.flatMap(product => product.variants.map(variant => ({
@@ -420,21 +438,24 @@
     return `<div class="sales-chart" role="img" aria-label="Daily revenue for the last seven days">${days.map((item) => `<div class="chart-column" title="${esc(item.key)} · ${money(item.amount)}"><span style="height:${Math.max(2, item.amount / max * 100)}%"></span><small>${item.label}</small></div>`).join("")}</div>`;
   }
   function orderRows(orders) {
-    if (!orders.length) return `<tr><td colspan="6" class="empty-table">No orders yet. New customer checkouts will appear here.</td></tr>`;
+    if (!orders.length) return `<tr><td colspan="${dashboardData.orderColumnCount}" class="empty-table">No online orders match these filters.</td></tr>`;
     return orders.map((order) => {
-      const paymentLabel = order.paymentMethod === "cash_on_delivery"
-        ? "COD · DUE ON DELIVERY"
-        : order.paymentStatus === "paid" ? "PAID ONLINE" : "PAYMENT PENDING";
-      const statusControl = order.status === "awaiting_payment" || order.status === "completed" || order.status === "cancelled"
-        ? "—"
-        : `<select aria-label="Update ${esc(order.id)} status" data-order-status="${esc(order.id)}"><option value="">UPDATE</option>${({
-            to_pack: [["processing","Processing"],["cancelled","Cancel"]],
-            processing: [["ready_to_ship","Ready to ship"],["cancelled","Cancel"]],
-            ready_to_ship: [["out_for_delivery","Out for delivery"],["completed","Completed"]],
-            out_for_delivery: [["completed","Delivered / Completed"],["cancelled:customer","Cancel: customer cancelled or refused (3-month suspension)"],["cancelled:store","Cancel: store or courier issue (no penalty)"]]
-          })[order.status]?.map(([value,label]) => `<option value="${value}">${label}</option>`).join("") || ""}</select>`;
-      return `<tr data-order-row data-status="${esc(order.status)}" data-search-row="${esc(`${order.id} ${order.customer_name} ${order.items}`)}">
-        <td><strong class="table-id">${esc(order.id)}</strong><small>${date(order.created_at)}</small></td><td><span class="order-item">${esc(order.items)}</span><small>${Number(order.itemQuantity)} item(s)</small></td><td>${esc(order.customer_name)}${order.logisticsName ? `<small>Courier: ${esc(order.logisticsName)}</small>` : ""}</td><td><strong>${money(order.total)}</strong><small>${paymentLabel}</small></td><td><span class="status-pill status-${esc(order.status)}">${esc(statusName(order.status))}</span></td><td>${statusControl}</td></tr>`;
+      const actions = (order.actions || []).map(action =>
+        `<button class="panel-link" type="button" data-action="${esc(action.action)}" data-id="${esc(order.id)}" ${action.nextStatus ? `data-next-status="${esc(action.nextStatus)}"` : ""} ${action.requiresTracking ? "data-requires-tracking=\"true\"" : ""}>${esc(action.label)}</button>`
+      ).join("");
+      const courier = order.logisticsName || "—";
+      const dateValue = new Intl.DateTimeFormat("en-CA").format(new Date(order.created_at));
+      return `<tr data-order-row data-status="${esc(order.adminStatusKey)}" data-courier="${esc(courier === "—" ? "" : courier)}" data-order-date="${esc(dateValue)}" data-search-row="${esc(`${order.id} ${order.customer_name} ${order.email || ""}`)}">
+        <td><strong class="table-id">${esc(order.id)}</strong></td>
+        <td>${esc(order.customer_name)}<small>${esc(order.email || "")}</small></td>
+        <td>${esc(date(order.created_at))}</td>
+        <td>${esc(courier)}</td>
+        <td>${esc(order.trackingNumber || "—")}</td>
+        <td>${esc(order.paymentLabel)}</td>
+        <td><span class="status-pill status-${esc(order.status)}">${esc(order.adminStatusLabel)}</span></td>
+        <td><strong>${money(order.total)}</strong></td>
+        <td>${actions || "—"}</td>
+      </tr>`;
     }).join("");
   }
   function variantEditorRow(variant, defaults) {
@@ -1042,7 +1063,16 @@
       <section class="metric-grid" aria-label="Live business metrics">${statCard("ORDER VALUE",money(metric.grossSales),"All recorded payments, including test mode","₱")}${statCard("ORDERS",metric.orders,"All recorded order transactions","↗")}${statCard("CUSTOMERS",metric.customers,"Customers with orders","♙")}${isOwner ? statCard("INQUIRIES",metric.inquiries,"Awaiting resolution","!") : statCard("PRODUCTS",data.products.length,"Active listings","⬡")}</section>
       ${isOwner ? `<div class="dashboard-grid dashboard-grid-main"><section class="dashboard-panel sales-panel" id="reports"><div class="panel-heading"><div><div class="eyebrow">ORDER VALUE OVERVIEW</div><h2>All payment activity</h2></div><button type="button" class="panel-link" data-action="download-report">DOWNLOAD CSV ↗</button></div><div class="sales-total"><strong>${money(metric.grossSales)}</strong></div>${chartMarkup(data.dailyRevenue)}<div class="chart-foot"><span>LAST 30 DAYS AVAILABLE IN CSV</span><span>ALL RECORDED TRANSACTIONS</span><span>PHP</span></div></section><section class="dashboard-panel quick-panel"><div class="panel-heading"><div><div class="eyebrow">TOP ORDERED PRODUCTS</div><h2>By order quantity</h2></div><a href="#orders" class="panel-link">VIEW ORDERS ↗</a></div>${topProducts}</section></div>` : ""}
       ${salesPanel(data)}
-      <section class="dashboard-panel table-panel" id="orders"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">${isOwner?"ADMIN / STORE ACTIVITY":"STAFF / STORE ACTIVITY"}</div><h2>RECENT ORDERS</h2></div><div class="table-tools"><input type="search" data-dashboard-search placeholder="Search orders" aria-label="Search orders" /></div></div><div class="order-filters" role="group" aria-label="Filter orders"><button class="active" type="button" data-order-filter="all">ALL</button><button type="button" data-order-filter="to_pack">TO PACK</button><button type="button" data-order-filter="processing">PROCESSING</button><button type="button" data-order-filter="completed">COMPLETED</button></div><div class="table-scroll"><table><thead><tr><th>ORDER</th><th>PIECE</th><th>CUSTOMER</th><th>TOTAL</th><th>STATUS</th><th>UPDATE</th></tr></thead><tbody>${orderRows(data.orders)}</tbody></table></div><div class="panel-footnote">ORDERS AND INVENTORY UPDATE LIVE</div></section>
+      <section class="dashboard-panel table-panel" id="orders">
+      <div class="panel-heading panel-heading-table"><div><div class="eyebrow">${isOwner?"ADMIN / ONLINE ORDERS":"STAFF / ONLINE ORDERS"}</div><h2>ONLINE ORDERS</h2></div></div>
+      <div class="product-catalog-filters">
+        <label class="workspace-form-field"><span>SEARCH ORDER ID OR CUSTOMER</span><input type="search" data-dashboard-search placeholder="Order ID or customer" aria-label="Search order ID or customer" /></label>
+        ${selectField("orderStatusFilter", "STATUS", data.orderStatusFilters || [], "all", false)}
+        ${selectField("orderCourierFilter", "COURIER", [{ value: "", label: "All couriers" }, ...(data.orderCourierOptions || [])], "", false)}
+        ${formField("orderDateFilter", "DATE", { type: "date", required: false })}
+      </div>
+      <div class="table-scroll"><table><thead><tr><th>ORDER ID</th><th>CUSTOMER</th><th>DATE</th><th>COURIER</th><th>TRACKING NUMBER</th><th>PAYMENT</th><th>STATUS</th><th>TOTAL</th><th>ACTIONS</th></tr></thead><tbody>${orderRows(data.orders)}</tbody></table></div>
+      <div class="panel-footnote">ORDERS AND INVENTORY UPDATE LIVE</div></section>
       ${productCatalogPanel(data)}${inventoryPanel(data)}
       ${isOwner ? `${customersPanel(data.customerDirectory || [], data.customerFilterOptions || {})}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile)}
       <footer class="workspace-footer"><span>JACOH / OPERATIONS</span><span>LIVE DATABASE · ${esc(data.user.accountType.toUpperCase())} ACCOUNT</span><a href="/">BACK TO SHOP ↑</a></footer></main></div></div>`;
@@ -1131,9 +1161,14 @@
 
   function applyWorkspaceFilters() {
     const term = (root.querySelector("[data-dashboard-search]")?.value || "").trim().toLowerCase();
-    const status = root.querySelector("[data-order-filter].active")?.dataset.orderFilter || "all";
+    const status = root.querySelector('#orders [name="orderStatusFilter"]')?.value || "all";
+    const courier = root.querySelector('#orders [name="orderCourierFilter"]')?.value || "";
+    const orderDate = root.querySelector('#orders [name="orderDateFilter"]')?.value || "";
     root.querySelectorAll("[data-order-row]").forEach((row) => {
-      row.hidden = (status !== "all" && row.dataset.status !== status) || !row.dataset.searchRow.toLowerCase().includes(term);
+      row.hidden = (status !== "all" && row.dataset.status !== status) ||
+        (courier && row.dataset.courier !== courier) ||
+        (orderDate && row.dataset.orderDate !== orderDate) ||
+        !row.dataset.searchRow.toLowerCase().includes(term);
     });
     const customerTerm = (root.querySelector('#customers [name="customerSearch"]')?.value || "").trim().toLowerCase();
     const customerStatus = root.querySelector('#customers [name="customerStatus"]')?.value || "";
@@ -1173,7 +1208,9 @@
         walkInSaleDate: root.querySelector('#sales [name="walkInSaleDate"]')?.value || "",
         walkInSalePayment: root.querySelector('#sales [name="walkInSalePayment"]')?.value || "",
         customerProfileKey: root.querySelector("[data-customer-profile-slot]")?.dataset.customerKey || "",
-        filter: root.querySelector("[data-order-filter].active")?.dataset.orderFilter || "all",
+        orderStatusFilter: root.querySelector('#orders [name="orderStatusFilter"]')?.value || "all",
+        orderCourierFilter: root.querySelector('#orders [name="orderCourierFilter"]')?.value || "",
+        orderDateFilter: root.querySelector('#orders [name="orderDateFilter"]')?.value || "",
         olap: [...(root.querySelector("[data-olap-filter-form]")?.elements || [])].filter((field) => field.name).map((field) => [field.name, field.value]),
         scroll: root.querySelector(".workspace-main")?.scrollTop || 0,
         windowScroll: window.scrollY,
@@ -1194,7 +1231,10 @@
         const field = root.querySelector('#customers [name="' + name + '"]');
         if (field) field.value = value;
       }
-      root.querySelectorAll("[data-order-filter]").forEach((button) => { button.classList.toggle("active", button.dataset.orderFilter === state.filter); });
+      for (const [name, value] of Object.entries({ orderStatusFilter: state.orderStatusFilter, orderCourierFilter: state.orderCourierFilter, orderDateFilter: state.orderDateFilter })) {
+        const field = root.querySelector('#orders [name="' + name + '"]');
+        if (field) field.value = value;
+      }
       for (const [name, value] of Object.entries({ walkInSaleSearch: state.walkInSaleSearch, walkInSaleDate: state.walkInSaleDate, walkInSalePayment: state.walkInSalePayment })) {
         const field = root.querySelector('#sales [name="' + name + '"]');
         if (field && value) field.value = value;
@@ -1265,6 +1305,15 @@
     const submit = form.querySelector('[type="submit"]'); if (submit) submit.disabled = true;
     const values = Object.fromEntries(new FormData(form).entries());
     try {
+      if (form.dataset.workspaceForm === "order-delivery") {
+        const nextStatus = form.dataset.nextStatus || "";
+        await api.request(`/api/orders/${encodeURIComponent(form.dataset.recordId)}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ courierName: values.courierName, trackingNumber: values.trackingNumber, ...(nextStatus ? { status: nextStatus } : {}) })
+        });
+        await refreshDashboard(nextStatus ? "Order marked shipped with tracking details saved." : "Order courier updated.", "orders");
+        return;
+      }
       if (form.dataset.workspaceForm === "stock") {
         const variant = (dashboardData.inventoryVariants || []).find(item => item.variantId === values.variantId);
         if (!variant) throw new Error("Choose an active product variant.");
@@ -1360,6 +1409,18 @@
     const action = button.dataset.action;
     if (dashboardData && !dashboardData.access.actions.includes(action)) { selectWorkspacePanel("overview", true); notify("Access denied", "workspace-message"); return; }
     try {
+      if (action === "edit-order-delivery") { openOrderDeliveryForm(button.dataset.id); return; }
+      if (action === "advance-order") {
+        const nextStatus = button.dataset.nextStatus;
+        if (button.dataset.requiresTracking === "true") { openOrderDeliveryForm(button.dataset.id, nextStatus, true); return; }
+        await api.request(`/api/orders/${encodeURIComponent(button.dataset.id)}/status`, { method: "PATCH", body: JSON.stringify({ status: nextStatus }) });
+        await refreshDashboard(nextStatus === "completed" ? "Order marked delivered." : "Order marked packed.", "orders"); return;
+      }
+      if (action === "cancel-order") {
+        if (!window.confirm("Cancel this online order and return its reserved stock?")) return;
+        await api.request(`/api/orders/${encodeURIComponent(button.dataset.id)}/status`, { method: "PATCH", body: JSON.stringify({ status: "cancelled" }) });
+        await refreshDashboard("Online order cancelled and stock returned.", "orders"); return;
+      }
       if (action === "profile") { selectWorkspacePanel("profile", true); return; }
       if (action === "logout") { await api.request("/api/auth/logout", { method: "POST", body: "{}" }); window.location.assign("/"); return; }
       if (action === "refresh-dashboard") { await refreshDashboard("Transaction data refreshed."); return; }
@@ -1443,16 +1504,7 @@
       if (durationField) { const temporary = suspensionType.value === "temporary"; durationField.hidden = !temporary; durationField.querySelector("input").required = temporary; }
       return;
     }
-    const status = event.target.closest("[data-order-status]");
-    if (status && status.value) {
-      const [nextStatus, cancelledBy] = status.value.split(":");
-      if (cancelledBy === "customer" && !window.confirm("The customer's account will be suspended for 3 months. Continue?")) { status.value = ""; return; }
-      try {
-        const result = await api.request(`/api/orders/${encodeURIComponent(status.dataset.orderStatus)}/status`, { method: "PATCH", body: JSON.stringify({ status: nextStatus, ...(cancelledBy ? { cancelledBy } : {}) }) });
-        await refreshDashboard(result.customerSuspended ? "Order cancelled. The customer's account is suspended for 3 months." : "Order status updated.");
-      }
-      catch (error) { notify(error.message, "workspace-message"); }
-    }
+    if (event.target.closest("#orders")) applyWorkspaceFilters();
   });
   root.addEventListener("click", (event) => {
     const addWalkInSaleItem = event.target.closest("[data-add-walk-in-sale-item]");
@@ -1541,7 +1593,7 @@
     if (event.target.closest("#product-catalog")) applyProductFilters();
     if (event.target.closest("#inventory")) applyInventoryFilters();
     if (event.target.matches('[name="variantStock"]')) updateProductStockTotal();
-    if (event.target.matches('[data-dashboard-search],[data-customer-account-search],#customers [name="customerSearch"]')) applyWorkspaceFilters();
+    if (event.target.matches('[data-dashboard-search],[data-customer-account-search],#customers [name="customerSearch"],#orders [name="orderDateFilter"]')) applyWorkspaceFilters();
     const saleForm = event.target.closest('[data-workspace-form="walk-in-sale"]');
     if (saleForm) updateWalkInSaleTotals(saleForm);
     if (event.target.closest("#sales")) applyWalkInSaleFilters();
