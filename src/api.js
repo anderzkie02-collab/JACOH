@@ -7,6 +7,7 @@ const {
 } = require("./security");
 const paymongo = require("./paymongo");
 const productData = require("../db/products");
+const customerDirectoryData = require("../db/customer-directory");
 let inventoryData;
 function inventoryDataLayer() {
   if (!inventoryData) inventoryData = require("../db/inventory");
@@ -263,6 +264,7 @@ async function dashboard(pool, user, transactionScope = "live") {
     : `SELECT c.id,c.full_name name,c.email,c.phone,COUNT(DISTINCT o.id) orderCount,COALESCE(SUM(ci.unit_price*ci.quantity),0) lifetimeSpend,MAX(o.created_at) lastOrder
        FROM customers c JOIN orders o ON o.customer_id=c.id JOIN order_items ci ON ci.order_id=o.id AND ci.seller_id=?
        WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} GROUP BY c.id ORDER BY lastOrder DESC LIMIT 200`, sellerParam) : [[]];
+  const customerDirectoryResult = privateAccess ? await customerDirectoryData.loadCustomerDirectory(pool, transactionScope) : { customers: [], filterOptions: { statuses: [], types: [] } };
   const [movements] = privateAccess ? await pool.execute(
     `SELECT m.id,m.product_id productId,p.name productName,p.sku,m.movement_type movementType,m.quantity_delta quantityDelta,m.reference_id referenceId,m.created_at createdAt
      FROM stock_movements m JOIN products p ON p.id=m.product_id ORDER BY m.created_at DESC LIMIT 100`
@@ -318,6 +320,7 @@ async function dashboard(pool, user, transactionScope = "live") {
     lowStockThreshold: storeSettings.receipt.lowStockThreshold,
     storeSettings: privateAccess ? storeSettings : undefined,
     customers: customers.map((row) => ({ ...row, id: Number(row.id), orderCount: Number(row.orderCount), lifetimeSpend: Number(row.lifetimeSpend) })),
+    customerDirectory: customerDirectoryResult.customers, customerFilterOptions: customerDirectoryResult.filterOptions,
     stockMovements: movements.map((row) => ({ ...row, id: Number(row.id), quantityDelta: Number(row.quantityDelta) })),
     inquiries, topProducts: topProducts.map((row) => ({ ...row, unitsOrdered: Number(row.unitsOrdered) })),
     dailyRevenue: dailyRevenue.map((row) => ({ ...row, revenue: Number(row.revenue) })), staff, sellers, customerAccounts, activity: activityRows
@@ -1121,7 +1124,37 @@ async function dispatchApi(request, response, url, pool) {
   }
   if (method === "GET" && route === "/api/dashboard") return json(response, 200, await dashboard(pool, user, transactionScopeFromUrl(url)));
   if (method === "GET" && route === "/api/orders") return json(response, 200, { orders: await scopedOrderRows(pool, user, 100, transactionScopeFromUrl(url)) });
-  if (method === "GET" && route === "/api/customers") { const data = await dashboard(pool, user, transactionScopeFromUrl(url)); return json(response, 200, { customers: data.customers }); }
+  if (method === "GET" && route === "/api/customers") {
+    if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
+    const data = await dashboard(pool, user, transactionScopeFromUrl(url));
+    return json(response, 200, { customers: data.customerDirectory, filterOptions: data.customerFilterOptions });
+  }
+  const customerProfileRoute = route.match(/^\/api\/customers\/(customer|user)-(\d+)$/);
+  if (method === "GET" && customerProfileRoute) {
+    if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
+    const transactionScope = transactionScopeFromUrl(url);
+    const profile = await customerDirectoryData.loadCustomerProfile(pool, customerProfileRoute[1] + "-" + customerProfileRoute[2], transactionScope);
+    if (!profile) return fail(response, 404, "Customer not found.", "customer_not_found");
+    profile.orders = profile.orders.map(order => ({ ...order, statusLabel: statusLabels[order.status] || order.status }));
+    return json(response, 200, profile);
+  }
+  if (method === "POST" && route === "/api/customers") {
+    if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
+    const body = await readJson(request);
+    const name = text(body.name, 120, "Full name");
+    const phone = phoneNumber(body.phone);
+    const address = text(body.deliveryAddress, 255, "Delivery address");
+    const rawEmail = String(body.email || "").trim();
+    const customerEmail = rawEmail ? email(rawEmail) : null;
+    try {
+      const customer = await customerDirectoryData.createWalkInCustomer(pool, { name, phone, address, email: customerEmail });
+      await activity(pool, user.id, "customer.walk_in_created", "Walk-in customer " + customer.id + " created");
+      return json(response, 201, { ok: true, customer });
+    } catch (error) {
+      if (error.code === "ER_DUP_ENTRY" || error.code === "23505") return fail(response, 409, "A customer already uses that email address.", "customer_email_in_use");
+      throw error;
+    }
+  }
   if (method === "GET" && route === "/api/inquiries") { const data = await dashboard(pool, user, transactionScopeFromUrl(url)); return json(response, 200, { inquiries: data.inquiries }); }
   if (method === "GET" && route === "/api/reports") {
     const data = await dashboard(pool, user, transactionScopeFromUrl(url));

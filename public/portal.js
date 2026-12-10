@@ -200,6 +200,13 @@
     const fields = `${formField("name", "CUSTOMER NAME", { maxlength: 120 })}${formField("email", "CUSTOMER EMAIL", { type: "email", maxlength: 254 })}${selectField("productId", "RELATED PRODUCT (OPTIONAL)", productOptions, "", false)}${formField("subject", "SUBJECT", { maxlength: 180 })}${textareaField("message", "MESSAGE", "", "Inquiry details")}`;
     openWorkspaceForm("inquiries", "inquiry-create", "NEW INQUIRY", "Save an inquiry record in this workspace. Email delivery is not configured.", fields, "SAVE INQUIRY");
   }
+  function openWalkInCustomerForm() {
+    const fields = formField("name", "FULL NAME", { maxlength: 120, autocomplete: "name" }) +
+      '<label class="workspace-form-field"><span>PHONE NUMBER</span><input type="tel" name="phone" inputmode="numeric" pattern="[0-9]{11}" minlength="11" maxlength="11" placeholder="11-digit contact number" required /></label>' +
+      formField("email", "EMAIL (OPTIONAL)", { type: "email", maxlength: 254, autocomplete: "email", required: false, placeholder: "customer@example.com" }) +
+      textareaField("deliveryAddress", "DELIVERY ADDRESS", "", "Street, barangay, city, and province", true, 255);
+    openWorkspaceForm("customers", "walk-in-customer", "ADD WALK-IN CUSTOMER", "Save a walk-in customer profile for sales records.", fields, "SAVE CUSTOMER");
+  }
   function openCustomerSuspension(accountId) {
     const item = dashboardData?.customerAccounts?.find((row) => String(row.id) === String(accountId));
     if (!item) return notify("That customer account could not be found.");
@@ -498,10 +505,85 @@
       return `<tr data-customer-account-row data-search-row="${esc(`${item.name} ${item.email}`)}"><td data-label="CUSTOMER ACCOUNT"><strong>${esc(item.name)}</strong><small>${esc(item.email)} · joined ${date(item.createdAt)}</small></td><td data-label="ACCESS STATE"><span class="status-pill ${stateClass}">${label}</span></td><td data-label="REPORTED VIOLATION / REASON" class="customer-violation-cell">${violation}</td><td data-label="ACTIONS"><button class="table-action" type="button" data-action="suspend-customer" data-id="${esc(item.id)}">${suspendLabel}</button>${accessAction}</td></tr>`;
     }).join("");
   }
-  function customersPanel(customers, customerAccounts = null, transactionScope = "live") {
-    const rows = customers.length ? customers.map((item) => `<tr><td><strong>${esc(item.name)}</strong><small>${esc(item.email)}</small></td><td>${item.orderCount}</td><td>${money(item.lifetimeSpend)}</td><td>${date(item.lastOrder)}</td></tr>`).join("") : `<tr><td class="empty-table" colspan="4">Customer order history will appear here after the first order.</td></tr>`;
-    const accountSection = customerAccounts ? `<section class="customer-access-panel"><div class="customer-access-heading"><div><div class="eyebrow">OWNER / ACCOUNT ACCESS</div><h3>REGISTERED CUSTOMER ACCOUNTS</h3><p>Record reported violations when applying restrictions. Temporary suspensions expire automatically; email notifications are not configured.</p></div><div class="customer-access-tools"><input type="search" data-customer-account-search aria-label="Search registered customer accounts" placeholder="Search name or email" /><span class="customer-account-count">${customerAccounts.length} ACCOUNTS</span></div></div><div class="table-scroll customer-access-table"><table><thead><tr><th>CUSTOMER ACCOUNT</th><th>ACCESS STATE</th><th>REPORTED VIOLATION / REASON</th><th>ACTIONS</th></tr></thead><tbody>${customerAccessRows(customerAccounts)}</tbody></table></div><p class="customer-search-empty" data-customer-search-empty hidden>No registered customer accounts match that search.</p><div class="panel-footnote">SUSPENDED CUSTOMERS CANNOT SIGN IN, SEND INQUIRIES OR PLACE GUEST ORDERS USING THEIR ACCOUNT EMAIL.</div></section>` : "";
-    return `<section class="dashboard-panel table-panel module-panel" id="customers"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">CUSTOMER DIRECTORY</div><h2>CUSTOMER</h2></div></div><div class="table-scroll"><table><thead><tr><th>CUSTOMER</th><th>ORDERS</th><th>${transactionScope === "demo" ? "DEMO ORDER VALUE" : "ORDER VALUE"}</th><th>LAST ORDER</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">CUSTOMER DATA FROM NON-CANCELLED STORE ORDERS</div>${accountSection}</section>`;
+  function customerDirectoryRows(customers) {
+    if (!customers.length) return '<tr><td class="empty-table" colspan="9">No customers are in the directory yet.</td></tr>';
+    return customers.map(item => {
+      const statusClass = item.statusValue === "active" ? "status-done" : "status-new";
+      const typeClass = item.type === "walk_in" ? "status-processing" : "status-ready";
+      const search = [item.name,item.email,item.phone].join(" ");
+      return '<tr data-customer-directory-row data-key="' + esc(item.key) + '" data-customer-status="' + esc(item.statusValue) + '" data-customer-type="' + esc(item.type) + '" data-search-row="' + esc(search) + '">' +
+        '<td><strong>' + esc(item.name) + '</strong></td>' +
+        '<td><strong>' + esc(item.email || "—") + '</strong><small>' + esc(item.phone || "—") + '</small></td>' +
+        '<td>' + esc(item.location || "—") + '</td><td>' + Number(item.orderCount) + '</td>' +
+        '<td>' + money(item.lifetimeSpend) + '</td><td>' + date(item.lastOrder) + '</td>' +
+        '<td><span class="status-pill ' + typeClass + '">' + esc(item.typeLabel) + '</span></td>' +
+        '<td><span class="status-pill ' + statusClass + '">' + esc(item.statusLabel) + '</span></td>' +
+        '<td><button class="table-action" type="button" data-action="view-customer" data-id="' + esc(item.key) + '">VIEW ↗</button></td></tr>';
+    }).join("");
+  }
+  function customersPanel(customers, filterOptions = {}, transactionScope = "live") {
+    const statuses = Array.isArray(filterOptions.statuses) ? filterOptions.statuses : [];
+    const types = Array.isArray(filterOptions.types) ? filterOptions.types : [];
+    const rows = customerDirectoryRows(customers);
+    return '<section class="dashboard-panel table-panel module-panel" id="customers">' +
+      '<div class="panel-heading panel-heading-table"><div><div class="eyebrow">CUSTOMER DIRECTORY</div><h2>CUSTOMER</h2></div><button class="panel-link" type="button" data-action="add-walk-in-customer">ADD WALK-IN CUSTOMER ↗</button></div>' +
+      '<div class="product-catalog-filters">' +
+      formField("customerSearch", "SEARCH NAME OR EMAIL", { type: "search", required: false, placeholder: "Search name or email" }) +
+      selectField("customerStatus", "STATUS", [{ value: "", label: "All statuses" }, ...statuses], "", false) +
+      selectField("customerType", "TYPE", [{ value: "", label: "All types" }, ...types], "", false) +
+      '</div><div id="customer-directory"><div class="table-scroll"><table><thead><tr><th>NAME</th><th>EMAIL / PHONE</th><th>LOCATION</th><th>ORDERS</th><th>TOTAL SPENT</th><th>LAST ORDER</th><th>TYPE</th><th>STATUS</th><th>VIEW</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<p class="customer-search-empty" data-customer-directory-empty hidden>No customers match the selected search and filters.</p></div>' +
+      '<div data-customer-profile-slot hidden></div>' +
+      '<div class="panel-footnote">COMPLETED ORDERS · ' + customers.length + ' CUSTOMER RECORDS · ' + (transactionScope === "demo" ? "DEMO TRANSACTIONS" : "LIVE TRANSACTIONS") + '</div></section>';
+  }
+  function customerProfilePanel(profile) {
+    const accountSection = profile.account
+      ? '<section class="customer-access-panel"><div class="customer-access-heading"><div><div class="eyebrow">OWNER / ACCOUNT ACCESS</div><h3>CUSTOMER ACCOUNT RESTRICTIONS</h3><p>Existing account access controls remain available here.</p></div></div><div class="table-scroll customer-access-table"><table><thead><tr><th>CUSTOMER ACCOUNT</th><th>ACCESS STATE</th><th>REPORTED VIOLATION / REASON</th><th>ACTIONS</th></tr></thead><tbody>' + customerAccessRows([profile.account]) + '</tbody></table></div></section>'
+      : "";
+    const orders = Array.isArray(profile.orders) ? profile.orders : [];
+    const orderRows = orders.length ? orders.map(order => {
+      const statusClass = order.status === "completed" ? "status-done" : order.status === "cancelled" ? "status-new" : "status-processing";
+      const payment = order.paymentMethod === "cash_on_delivery" ? "Cash on delivery" : "Online payment";
+      return '<tr><td><strong>' + esc(order.id) + '</strong></td><td>' + date(order.createdAt) + '</td><td>' + esc(order.items || "—") + '</td><td>' + esc(payment) + '</td><td><span class="status-pill ' + statusClass + '">' + esc(order.statusLabel || order.status) + '</span></td><td>' + money(order.total) + '</td></tr>';
+    }).join("") : '<tr><td class="empty-table" colspan="6">No online orders are recorded for this customer.</td></tr>';
+    const walkInSales = Array.isArray(profile.walkInSales) ? profile.walkInSales : [];
+    const walkInRows = walkInSales.length ? walkInSales.map(sale => '<tr><td><strong>' + esc(sale.id) + '</strong></td><td>' + date(sale.createdAt) + '</td><td>' + esc(sale.items || "—") + '</td><td>' + money(sale.total) + '</td></tr>').join("") : '<tr><td class="empty-table" colspan="4">No walk-in sales are recorded for this customer.</td></tr>';
+    const statusClass = profile.statusValue === "active" ? "status-done" : "status-new";
+    const typeClass = profile.type === "walk_in" ? "status-processing" : "status-ready";
+    return '<section class="dashboard-panel table-panel module-panel customer-profile-panel">' +
+      '<div class="panel-heading panel-heading-table"><div><div class="eyebrow">CUSTOMER PROFILE</div><h2>' + esc(profile.name) + '</h2></div><button class="panel-link" type="button" data-action="back-customer-directory">← BACK TO CUSTOMER LIST</button></div>' +
+      '<div class="workspace-form-grid customer-profile-details">' +
+      '<div class="workspace-form-field"><span>EMAIL</span><strong>' + esc(profile.email || "—") + '</strong></div>' +
+      '<div class="workspace-form-field"><span>PHONE</span><strong>' + esc(profile.phone || "—") + '</strong></div>' +
+      '<div class="workspace-form-field workspace-form-field-wide"><span>LOCATION</span><strong>' + esc(profile.location || "—") + '</strong></div>' +
+      '<div class="workspace-form-field"><span>TYPE</span><span class="status-pill ' + typeClass + '">' + esc(profile.typeLabel) + '</span></div>' +
+      '<div class="workspace-form-field"><span>STATUS</span><span class="status-pill ' + statusClass + '">' + esc(profile.statusLabel) + '</span></div>' +
+      '<div class="workspace-form-field"><span>COMPLETED ORDERS</span><strong>' + Number(profile.orderCount) + '</strong></div>' +
+      '<div class="workspace-form-field"><span>TOTAL SPENT</span><strong>' + money(profile.lifetimeSpend) + '</strong></div>' +
+      '</div>' + accountSection +
+      '<div class="customer-access-panel"><div class="customer-access-heading"><div><div class="eyebrow">PURCHASE HISTORY</div><h3>ONLINE ORDERS</h3></div></div><div class="table-scroll"><table><thead><tr><th>ORDER</th><th>DATE</th><th>ITEMS</th><th>PAYMENT</th><th>STATUS</th><th>TOTAL</th></tr></thead><tbody>' + orderRows + '</tbody></table></div></div>' +
+      '<div class="customer-access-panel"><div class="customer-access-heading"><div><div class="eyebrow">PURCHASE HISTORY</div><h3>WALK-IN SALES</h3></div></div><div class="table-scroll"><table><thead><tr><th>SALE</th><th>DATE</th><th>ITEMS</th><th>TOTAL</th></tr></thead><tbody>' + walkInRows + '</tbody></table></div></div>' +
+      '</section>';
+  }
+  async function openCustomerProfile(key) {
+    const slot = root.querySelector("[data-customer-profile-slot]");
+    const directory = root.querySelector("#customer-directory");
+    if (!slot || !directory) return;
+    slot.hidden = false;
+    slot.dataset.customerKey = key;
+    slot.innerHTML = '<section class="customer-access-panel"><p>Loading customer profile…</p></section>';
+    directory.hidden = true;
+    try {
+      const query = "?transactions=" + encodeURIComponent(transactionScope);
+      const profile = await api.request("/api/customers/" + encodeURIComponent(key) + query);
+      if (slot.dataset.customerKey !== key) return;
+      slot.innerHTML = customerProfilePanel(profile);
+    } catch (error) {
+      slot.hidden = true;
+      delete slot.dataset.customerKey;
+      directory.hidden = false;
+      throw error;
+    }
   }
   function inventoryVariantRows(variants) {
     if (!variants.length) return '<tr><td colspan="8" class="empty-table">No active product variants.</td></tr>';
@@ -776,7 +858,7 @@
       ${isOwner ? `<div class="dashboard-grid dashboard-grid-main"><section class="dashboard-panel sales-panel" id="reports"><div class="panel-heading"><div><div class="eyebrow">ORDER VALUE OVERVIEW</div><h2>${isDemo ? "Demo transactions" : "Online &amp; COD performance"}</h2></div><button type="button" class="panel-link" data-action="download-report">DOWNLOAD CSV ↗</button></div><div class="sales-total"><strong>${money(metric.grossSales)}</strong></div>${chartMarkup(data.dailyRevenue)}<div class="chart-foot"><span>LAST 30 DAYS AVAILABLE IN CSV</span><span>${isDemo ? "DEMO VALUE · NO REAL PAYMENT" : "ONLINE PAID / COD DUE"}</span><span>PHP</span></div></section><section class="dashboard-panel quick-panel"><div class="panel-heading"><div><div class="eyebrow">TOP ORDERED PRODUCTS</div><h2>By order quantity</h2></div><a href="#orders" class="panel-link">VIEW ORDERS ↗</a></div>${topProducts}</section></div>` : ""}
       <section class="dashboard-panel table-panel" id="orders"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">${isOwner?"ADMIN / STORE ACTIVITY":"STAFF / STORE ACTIVITY"}</div><h2>RECENT ORDERS</h2></div><div class="table-tools"><input type="search" data-dashboard-search placeholder="Search orders" aria-label="Search orders" /></div></div><div class="order-filters" role="group" aria-label="Filter orders"><button class="active" type="button" data-order-filter="all">ALL</button><button type="button" data-order-filter="to_pack">TO PACK</button><button type="button" data-order-filter="processing">PROCESSING</button><button type="button" data-order-filter="completed">COMPLETED</button></div><div class="table-scroll"><table><thead><tr><th>ORDER</th><th>PIECE</th><th>CUSTOMER</th><th>TOTAL</th><th>STATUS</th><th>UPDATE</th></tr></thead><tbody>${orderRows(data.orders)}</tbody></table></div><div class="panel-footnote">ORDERS AND INVENTORY UPDATE LIVE</div></section>
       ${productCatalogPanel(data)}${inventoryPanel(data)}
-      ${isOwner ? `${customersPanel(data.customers, data.customerAccounts || [], data.transactionScope)}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile)}
+      ${isOwner ? `${customersPanel(data.customerDirectory || [], data.customerFilterOptions || {}, data.transactionScope)}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile)}
       <footer class="workspace-footer"><span>JACOH / OPERATIONS</span><span>LIVE DATABASE · ${esc(data.user.accountType.toUpperCase())} ACCOUNT</span><a href="/">BACK TO SHOP ↑</a></footer></main></div></div>`;
   }
 
@@ -868,11 +950,17 @@
     root.querySelectorAll("[data-order-row]").forEach((row) => {
       row.hidden = (status !== "all" && row.dataset.status !== status) || !row.dataset.searchRow.toLowerCase().includes(term);
     });
-    const accountTerm = (root.querySelector("[data-customer-account-search]")?.value || "").trim().toLowerCase();
-    const accounts = [...root.querySelectorAll("[data-customer-account-row]")];
-    accounts.forEach((row) => { row.hidden = !row.dataset.searchRow.toLowerCase().includes(accountTerm); });
-    const empty = root.querySelector("[data-customer-search-empty]");
-    if (empty) empty.hidden = !accounts.length || accounts.some((row) => !row.hidden);
+    const customerTerm = (root.querySelector('#customers [name="customerSearch"]')?.value || "").trim().toLowerCase();
+    const customerStatus = root.querySelector('#customers [name="customerStatus"]')?.value || "";
+    const customerType = root.querySelector('#customers [name="customerType"]')?.value || "";
+    const customerRows = [...root.querySelectorAll("[data-customer-directory-row]")];
+    customerRows.forEach((row) => {
+      row.hidden = (customerStatus && row.dataset.customerStatus !== customerStatus) ||
+        (customerType && row.dataset.customerType !== customerType) ||
+        (customerTerm && !row.dataset.searchRow.toLowerCase().includes(customerTerm));
+    });
+    const empty = root.querySelector("[data-customer-directory-empty]");
+    if (empty) empty.hidden = !customerRows.length || customerRows.some((row) => !row.hidden);
   }
 
   async function refreshDashboard(message, selectedPanel, { background = false } = {}) {
@@ -893,7 +981,10 @@
         inventoryFilters: Object.fromEntries(["inventorySearch","inventoryCategory","inventorySize","inventorySupplier","inventoryStatus","receiptSearch","receiptSupplier","receiptFrom","receiptTo","receiptSize"].map(name => [name, root.querySelector('#inventory [name="' + name + '"]')?.value || ""])),
         settingsTab: root.querySelector("[data-settings-tab].active")?.dataset.settingsTab || "profile",
         search: root.querySelector("[data-dashboard-search]")?.value || "",
-        accountSearch: root.querySelector("[data-customer-account-search]")?.value || "",
+        customerSearch: root.querySelector('#customers [name="customerSearch"]')?.value || "",
+        customerStatus: root.querySelector('#customers [name="customerStatus"]')?.value || "",
+        customerType: root.querySelector('#customers [name="customerType"]')?.value || "",
+        customerProfileKey: root.querySelector("[data-customer-profile-slot]")?.dataset.customerKey || "",
         filter: root.querySelector("[data-order-filter].active")?.dataset.orderFilter || "all",
         olap: [...(root.querySelector("[data-olap-filter-form]")?.elements || [])].filter((field) => field.name).map((field) => [field.name, field.value]),
         scroll: root.querySelector(".workspace-main")?.scrollTop || 0,
@@ -912,8 +1003,10 @@
       }
       const search = root.querySelector("[data-dashboard-search]");
       if (search) search.value = state.search;
-      const accountSearch = root.querySelector("[data-customer-account-search]");
-      if (accountSearch) accountSearch.value = state.accountSearch;
+      for (const [name,value] of Object.entries({ customerSearch: state.customerSearch, customerStatus: state.customerStatus, customerType: state.customerType })) {
+        const field = root.querySelector('#customers [name="' + name + '"]');
+        if (field) field.value = value;
+      }
       root.querySelectorAll("[data-order-filter]").forEach((button) => { button.classList.toggle("active", button.dataset.orderFilter === state.filter); });
       for (const [name,value] of Object.entries(state.productFilters)) {
         const field = root.querySelector('#product-catalog [name="' + name + '"]');
@@ -929,6 +1022,7 @@
       applyInventoryFilters();
       root.querySelector('[data-settings-tab="' + state.settingsTab + '"]')?.click();
       applyWorkspaceFilters();
+      if (state.customerProfileKey && currentPanel === "customers") await openCustomerProfile(state.customerProfileKey);
       const main = root.querySelector(".workspace-main");
       if (main) main.scrollTop = state.scroll;
       window.scrollTo(0, state.windowScroll);
@@ -1037,6 +1131,12 @@
         await api.request("/api/inquiries", { method: "POST", body: JSON.stringify({ name: values.name, email: values.email, subject: values.subject, message: values.message, productId: values.productId || undefined }) });
         await refreshDashboard("Inquiry saved.", "inquiries"); return;
       }
+      if (form.dataset.workspaceForm === "walk-in-customer") {
+        await api.request("/api/customers", { method: "POST", body: JSON.stringify({
+          name: values.name, phone: values.phone, email: values.email || "", deliveryAddress: values.deliveryAddress
+        }) });
+        await refreshDashboard("Walk-in customer saved.", "customers"); return;
+      }
       if (form.dataset.workspaceForm === "customer-suspension") {
         const permanent = values.suspensionType === "permanent";
         await api.request(`/api/customer-accounts/${encodeURIComponent(form.dataset.recordId)}`, { method: "PATCH", body: JSON.stringify({ action: "suspend", permanent, durationDays: permanent ? undefined : Number(values.durationDays), reason: values.reason }) });
@@ -1056,6 +1156,15 @@
       if (action === "refresh-dashboard") { await refreshDashboard("Transaction data refreshed."); return; }
       if (action === "jump-orders") { selectWorkspacePanel("orders", true); return; }
       if (action === "close-form") { closeWorkspaceForm(); return; }
+      if (action === "add-walk-in-customer") { openWalkInCustomerForm(); return; }
+      if (action === "view-customer") { await openCustomerProfile(button.dataset.id); return; }
+      if (action === "back-customer-directory") {
+        const slot = root.querySelector("[data-customer-profile-slot]");
+        const directory = root.querySelector("#customer-directory");
+        if (slot) { slot.hidden = true; slot.innerHTML = ""; delete slot.dataset.customerKey; }
+        if (directory) directory.hidden = false;
+        return;
+      }
       if (action === "copy-credentials") {
         const text = `Email: ${button.dataset.email}\nTemporary password: ${button.dataset.password}`;
         if (!navigator.clipboard?.writeText) return notify("Clipboard access is unavailable. Copy the details from this one-time card.", "workspace-message");
@@ -1112,6 +1221,7 @@
   root.addEventListener("change", async (event) => {
     if (event.target.closest("#product-catalog")) applyProductFilters();
     if (event.target.closest("#inventory")) applyInventoryFilters();
+    if (event.target.closest("#customers")) applyWorkspaceFilters();
     const scope = event.target.closest("[data-transaction-scope]");
     if (scope) {
       const previous = transactionScope;
@@ -1210,7 +1320,7 @@
     if (event.target.closest("#product-catalog")) applyProductFilters();
     if (event.target.closest("#inventory")) applyInventoryFilters();
     if (event.target.matches('[name="variantStock"]')) updateProductStockTotal();
-    if (event.target.matches("[data-dashboard-search],[data-customer-account-search]")) applyWorkspaceFilters();
+    if (event.target.matches('[data-dashboard-search],[data-customer-account-search],#customers [name="customerSearch"]')) applyWorkspaceFilters();
   });
   setInterval(() => { void refreshDashboard(null, null, { background: true }); }, 15000);
   window.addEventListener("focus", () => { void refreshDashboard(null, null, { background: true }); });

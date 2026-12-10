@@ -1,0 +1,162 @@
+const TYPE_OPTIONS = [
+  { value: "registered", label: "Registered" },
+  { value: "walk_in", label: "Walk-in" }
+];
+const STATUS_OPTIONS = [
+  { value: "active", label: "Active" },
+  { value: "inactive", label: "Inactive" }
+];
+
+function transactionScopeClause(scope) {
+  if (scope !== "live" && scope !== "demo") throw Object.assign(new Error("Choose live or demo transactions."), { statusCode: 400 });
+  return scope === "demo" ? "o.id LIKE 'JH-TEST-%'" : "o.id NOT LIKE 'JH-TEST-%'";
+}
+
+function jsonObject(value) {
+  if (!value) return {};
+  if (typeof value === "object") return value;
+  try { return JSON.parse(value); } catch { return {}; }
+}
+
+function normalizeCustomer(row) {
+  const details = jsonObject(row.addressDetails);
+  const accountId = row.userId == null ? null : Number(row.userId);
+  const accountActive = row.accountActive === true || row.accountActive === "true" || row.accountActive === "t" || Number(row.accountActive) === 1;
+  const isRestricted = row.suspensionStatus === "temporary" || row.suspensionStatus === "permanent";
+  const isActive = accountId == null || (accountActive && !isRestricted);
+  const type = row.type === "walk_in" ? "walk_in" : "registered";
+  const location = [row.address || details.formattedStreet, row.city || details.formattedCity || details.province].filter(value => String(value || "").trim()).join(", ");
+  return {
+    key: row.key || (row.customerId != null ? "customer-" + row.customerId : "user-" + row.userId),
+    customerId: row.customerId == null ? null : Number(row.customerId),
+    userId: accountId,
+    name: row.name || "",
+    email: row.email || "",
+    phone: row.phone || "",
+    address: row.address || "",
+    city: row.city || "",
+    location,
+    type,
+    typeLabel: TYPE_OPTIONS.find(option => option.value === type)?.label || TYPE_OPTIONS[0].label,
+    statusValue: isActive ? "active" : "inactive",
+    statusLabel: isActive ? "Active" : "Inactive",
+    orderCount: Number(row.orderCount || 0),
+    lifetimeSpend: Number(row.lifetimeSpend || 0),
+    lastOrder: row.lastOrder || null,
+    accountActive,
+    createdAt: row.createdAt || null,
+    suspensionReason: row.suspensionReason || "",
+    suspensionUntil: row.suspensionUntil || null,
+    suspensionPermanent: Boolean(row.suspensionPermanent),
+    suspensionChangedAt: row.suspensionChangedAt || null,
+    suspendedBy: row.suspendedBy || "",
+    suspensionStatus: row.suspensionStatus || "enabled",
+    addressDetails: details
+  };
+}
+
+async function loadCustomerDirectory(pool, transactionScope) {
+  const query = "WITH directory AS (" +
+    " SELECT 'customer-' || c.id::text key,c.id customerId,u.id userId,c.full_name name,COALESCE(c.email,u.email) email," +
+    " c.phone,c.address,c.city,c.address_details addressDetails," +
+    " CASE WHEN u.id IS NOT NULL THEN 'registered' ELSE c.customer_type END type," +
+    " u.active accountActive,COALESCE(u.created_at,c.created_at) createdAt," +
+    " ca.reason suspensionReason,ca.suspended_until suspensionUntil,ca.permanent suspensionPermanent," +
+    " ca.created_at suspensionChangedAt,actor.full_name suspendedBy," +
+    " CASE WHEN u.id IS NULL THEN 'enabled' WHEN ca.user_id IS NULL THEN 'enabled'" +
+    " WHEN ca.permanent=1 OR ca.suspended_until IS NULL THEN 'permanent'" +
+    " WHEN ca.suspended_until>now() THEN 'temporary' ELSE 'expired' END suspensionStatus" +
+    " FROM customers c LEFT JOIN users u ON u.account_type='customer'" +
+    " AND (u.id=c.user_id OR (c.customer_type='registered' AND c.user_id IS NULL AND lower(u.email)=lower(c.email)))" +
+    " LEFT JOIN customer_account_suspensions ca ON ca.user_id=u.id" +
+    " LEFT JOIN users actor ON actor.id=ca.suspended_by" +
+    " UNION ALL" +
+    " SELECT 'user-' || u.id::text key,NULL::bigint customerId,u.id userId,u.full_name name,u.email," +
+    " ''::varchar phone,''::varchar address,''::varchar city,'{}'::jsonb addressDetails," +
+    " 'registered'::text type,u.active accountActive,u.created_at createdAt," +
+    " ca.reason suspensionReason,ca.suspended_until suspensionUntil,ca.permanent suspensionPermanent," +
+    " ca.created_at suspensionChangedAt,actor.full_name suspendedBy," +
+    " CASE WHEN ca.user_id IS NULL THEN 'enabled' WHEN ca.permanent=1 OR ca.suspended_until IS NULL THEN 'permanent'" +
+    " WHEN ca.suspended_until>now() THEN 'temporary' ELSE 'expired' END suspensionStatus" +
+    " FROM users u LEFT JOIN customers c ON c.user_id=u.id" +
+    " OR (c.customer_type='registered' AND c.user_id IS NULL AND lower(c.email)=lower(u.email))" +
+    " LEFT JOIN customer_account_suspensions ca ON ca.user_id=u.id" +
+    " LEFT JOIN users actor ON actor.id=ca.suspended_by" +
+    " WHERE u.account_type='customer' AND c.id IS NULL" +
+    "), completed_sales AS (" +
+    " SELECT o.customer_id,COUNT(*) orderCount,COALESCE(SUM(o.total),0) lifetimeSpend,MAX(o.created_at) lastOrder" +
+    " FROM orders o WHERE o.status='completed' AND " + transactionScopeClause(transactionScope) +
+    " GROUP BY o.customer_id" +
+    ") SELECT d.*,COALESCE(s.orderCount,0) orderCount,COALESCE(s.lifetimeSpend,0) lifetimeSpend,s.lastOrder" +
+    " FROM directory d LEFT JOIN completed_sales s ON s.customer_id=d.customerId ORDER BY lower(d.name),d.key";
+  const [rows] = await pool.execute(query);
+  return {
+    customers: rows.map(normalizeCustomer),
+    filterOptions: { statuses: STATUS_OPTIONS, types: TYPE_OPTIONS }
+  };
+}
+
+async function loadCustomerProfile(pool, key, transactionScope) {
+  const match = /^(customer|user)-(\d+)$/.exec(String(key || ""));
+  if (!match) return null;
+  const fields = "c.id customerId,u.id userId,COALESCE(c.full_name,u.full_name) name,COALESCE(c.email,u.email) email," +
+    "COALESCE(c.phone,'') phone,COALESCE(c.address,'') address,COALESCE(c.city,'') city," +
+    "COALESCE(c.address_details,'{}'::jsonb) addressDetails," +
+    "CASE WHEN u.id IS NOT NULL THEN 'registered' ELSE COALESCE(c.customer_type,'registered') END type," +
+    "u.active accountActive,COALESCE(u.created_at,c.created_at) createdAt," +
+    "ca.reason suspensionReason,ca.suspended_until suspensionUntil,ca.permanent suspensionPermanent," +
+    "ca.created_at suspensionChangedAt,actor.full_name suspendedBy," +
+    "CASE WHEN u.id IS NULL THEN 'enabled' WHEN ca.user_id IS NULL THEN 'enabled'" +
+    " WHEN ca.permanent=1 OR ca.suspended_until IS NULL THEN 'permanent'" +
+    " WHEN ca.suspended_until>now() THEN 'temporary' ELSE 'expired' END suspensionStatus";
+  const from = match[1] === "customer"
+    ? "FROM customers c LEFT JOIN users u ON u.account_type='customer' AND (u.id=c.user_id OR " +
+      "(c.customer_type='registered' AND c.user_id IS NULL AND lower(u.email)=lower(c.email))) " +
+      "LEFT JOIN customer_account_suspensions ca ON ca.user_id=u.id " +
+      "LEFT JOIN users actor ON actor.id=ca.suspended_by WHERE c.id=? LIMIT 1"
+    : "FROM users u LEFT JOIN customers c ON c.user_id=u.id OR " +
+      "(c.customer_type='registered' AND c.user_id IS NULL AND lower(c.email)=lower(u.email)) " +
+      "LEFT JOIN customer_account_suspensions ca ON ca.user_id=u.id " +
+      "LEFT JOIN users actor ON actor.id=ca.suspended_by WHERE u.account_type='customer' AND u.id=? LIMIT 1";
+  const [rows] = await pool.execute("SELECT " + fields + " " + from, [match[2]]);
+  if (!rows[0]) return null;
+  const row = rows[0];
+  const profile = normalizeCustomer({ ...row, key: match[1] + "-" + match[2] });
+  profile.account = profile.userId == null ? null : {
+    id: profile.userId,
+    name: profile.name,
+    email: profile.email,
+    createdAt: profile.createdAt,
+    suspensionReason: profile.suspensionReason,
+    suspensionUntil: profile.suspensionUntil,
+    suspensionPermanent: profile.suspensionPermanent,
+    suspensionChangedAt: profile.suspensionChangedAt,
+    suspendedBy: profile.suspendedBy,
+    suspensionStatus: profile.suspensionStatus
+  };
+  profile.orders = [];
+  if (profile.customerId != null) {
+    const orderQuery = "SELECT o.id,o.status,o.payment_method paymentMethod,o.payment_status paymentStatus,o.total,o.created_at createdAt," +
+      "COALESCE(string_agg(oi.item_name || ' × ' || oi.quantity::text, ', ' ORDER BY oi.item_name),'') items " +
+      "FROM orders o LEFT JOIN order_items oi ON oi.order_id=o.id WHERE o.customer_id=? AND " +
+      transactionScopeClause(transactionScope) + " GROUP BY o.id,o.status,o.payment_method,o.payment_status,o.total,o.created_at" +
+      " ORDER BY o.created_at DESC";
+    const [orders] = await pool.execute(orderQuery, [profile.customerId]);
+    profile.orders = orders.map(order => ({ ...order, total: Number(order.total) }));
+  }
+  profile.walkInSales = [];
+  return profile;
+}
+
+async function createWalkInCustomer(pool, customer) {
+  const addressDetails = { street: customer.address, formattedStreet: customer.address };
+  const [insert] = await pool.execute(
+    "INSERT INTO customers (email,full_name,phone,address,city,postal_code,address_details,customer_type) " +
+    "VALUES (?,?,?,?,'','',?::jsonb,'walk_in')",
+    [customer.email || null, customer.name, customer.phone, customer.address, JSON.stringify(addressDetails)]
+  );
+  const id = Number(insert.insertId);
+  return { key: "customer-" + id, id, name: customer.name, email: customer.email || "", phone: customer.phone, address: customer.address, type: "walk_in" };
+}
+
+module.exports = { loadCustomerDirectory, loadCustomerProfile, createWalkInCustomer };
