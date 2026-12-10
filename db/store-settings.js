@@ -1,0 +1,59 @@
+const PAYMENT_KEYS = ["cash", "cash_on_delivery", "gcash", "maya", "card", "bank_transfer"];
+const defaults = {
+  profile: { businessName: "JACOH Apparel", tagline: "", address: "", phone: "", email: "", status: "Active" },
+  payments: { cash: true, cash_on_delivery: true, gcash: true, maya: true, card: false, bank_transfer: false },
+  couriers: [
+    { name: "Flash Express", shippingFee: 120, estimatedDays: 3 },
+    { name: "Ninja Van", shippingFee: 120, estimatedDays: 3 },
+    { name: "Lalamove", shippingFee: 120, estimatedDays: 1 },
+    { name: "J&T Express", shippingFee: 120, estimatedDays: 3 },
+    { name: "LBC", shippingFee: 120, estimatedDays: 3 },
+    { name: "Own Delivery", shippingFee: 120, estimatedDays: 1 }
+  ],
+  receipt: { lowStockThreshold: 5, freeShippingMinimum: 3500, currency: "PHP", header: "JACOH Apparel", footer: "Thank you for shopping with JACOH.", dailySyncTime: "17:00" }
+};
+const cleanString = (value, max, required = false) => {
+  if (typeof value !== "string" || value.trim().length > max || (required && !value.trim())) throw Object.assign(new Error("Check required text fields."), { statusCode: 400 });
+  return value.trim();
+};
+const nonnegative = value => {
+  if (value === "" || value === null || !Number.isFinite(Number(value)) || Number(value) < 0) throw Object.assign(new Error("Numbers must be zero or higher."), { statusCode: 400 });
+  return Number(value);
+};
+function validateSettings(input) {
+  if (!input || typeof input !== "object") throw Object.assign(new Error("Settings are required."), { statusCode: 400 });
+  const p = input.profile || {}, r = input.receipt || {}, c = input.couriers;
+  if (!Array.isArray(c) || !c.length || c.length > 30) throw Object.assign(new Error("Add at least one courier."), { statusCode: 400 });
+  const names = new Set();
+  const couriers = c.map(row => {
+    const name = cleanString(row.name, 100, true);
+    if (names.has(name.toLowerCase())) throw Object.assign(new Error("Courier names must be unique."), { statusCode: 400 });
+    names.add(name.toLowerCase());
+    return { name, shippingFee: nonnegative(row.shippingFee), estimatedDays: nonnegative(row.estimatedDays) };
+  });
+  const payments = Object.fromEntries(PAYMENT_KEYS.map(key => [key, input.payments?.[key] === true]));
+  const status = cleanString(p.status, 16, true);
+  if (!["Active", "Inactive"].includes(status)) throw Object.assign(new Error("Invalid store status."), { statusCode: 400 });
+  const currency = cleanString(r.currency, 3, true);
+  if (currency !== "PHP") throw Object.assign(new Error("Currency must be PHP."), { statusCode: 400 });
+  const dailySyncTime = cleanString(r.dailySyncTime, 5, true);
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(dailySyncTime)) throw Object.assign(new Error("Choose a valid daily sync time."), { statusCode: 400 });
+  const email = cleanString(p.email, 254);
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw Object.assign(new Error("Enter a valid store email."), { statusCode: 400 });
+  return {
+    profile: { businessName: cleanString(p.businessName, 160, true), tagline: cleanString(p.tagline, 250), address: cleanString(p.address, 500, input._section === "profile"), phone: cleanString(p.phone, 40, input._section === "profile"), email, status },
+    payments, couriers,
+    receipt: { lowStockThreshold: nonnegative(r.lowStockThreshold), freeShippingMinimum: nonnegative(r.freeShippingMinimum), currency, header: cleanString(r.header, 250, true), footer: cleanString(r.footer, 500, true), dailySyncTime }
+  };
+}
+async function readStoreSettings(pool) {
+  const [rows] = await pool.execute("SELECT settings FROM store_settings WHERE id=1");
+  const saved = rows[0]?.settings || {};
+  return { ...defaults, ...saved, profile: { ...defaults.profile, ...saved.profile }, payments: { ...defaults.payments, ...saved.payments }, receipt: { ...defaults.receipt, ...saved.receipt }, couriers: Array.isArray(saved.couriers) ? saved.couriers : defaults.couriers };
+}
+async function saveStoreSettings(pool, input) {
+  const value = validateSettings(input);
+  await pool.execute("INSERT INTO store_settings (id,settings,updated_at) VALUES (1,?::jsonb,now()) ON CONFLICT (id) DO UPDATE SET settings=excluded.settings,updated_at=excluded.updated_at", [JSON.stringify(value)]);
+  return value;
+}
+module.exports = { PAYMENT_KEYS, defaults, readStoreSettings, saveStoreSettings, validateSettings };

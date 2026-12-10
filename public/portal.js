@@ -461,7 +461,44 @@
   }
 
   function placeholderPanels(access) {
-    return access.menu.filter(item => item.placeholder).map(item => `<section class="dashboard-panel table-panel module-panel" id="${esc(item.id)}"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">JACOH / OPERATIONS</div><h2>${esc(item.label)}</h2></div></div><p class="empty-table">${esc(item.placeholder)}</p></section>`).join("");
+    return access.menu.filter(item => item.placeholder && item.id !== "store-settings").map(item => `<section class="dashboard-panel table-panel module-panel" id="${esc(item.id)}"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">JACOH / OPERATIONS</div><h2>${esc(item.label)}</h2></div></div><p class="empty-table">${esc(item.placeholder)}</p></section>`).join("");
+  }
+  const paymentNames = { cash: "Cash", cash_on_delivery: "Cash on Delivery", gcash: "GCash", maya: "Maya", card: "Card", bank_transfer: "Bank Transfer" };
+  const settingsFields = (name, value, options = "") => `<label class="auth-field">${name}<input name="${value[0]}" value="${esc(value[1])}" ${options} /></label>`;
+  function storeSettingsPanel(settings) {
+    const profile = settings.profile, receipt = settings.receipt;
+    const tabs = [["profile","Store Profile"],["payments","Payments"],["delivery","Delivery"],["receipt","Receipt"]];
+    return `<section class="dashboard-panel table-panel module-panel" id="store-settings">
+      <div class="panel-heading panel-heading-table"><div><div class="eyebrow">OWNER / STORE</div><h2>STORE SETTINGS</h2></div></div>
+      <div class="order-filters" role="tablist" aria-label="Store settings">${tabs.map(([key,label],index) => `<button type="button" role="tab" data-settings-tab="${key}" aria-selected="${index === 0}" class="${index === 0 ? "active" : ""}">${label.toUpperCase()}</button>`).join("")}</div>
+      <div data-settings-section="profile"><form data-settings-form="profile" class="auth-form">
+        ${settingsFields("BUSINESS NAME",["businessName",profile.businessName],"required maxlength=\"160\" readonly")}
+        ${settingsFields("TAGLINE",["tagline",profile.tagline],"maxlength=\"250\" readonly")}
+        ${settingsFields("ADDRESS",["address",profile.address],"required maxlength=\"500\" readonly")}
+        ${settingsFields("PHONE",["phone",profile.phone],"required maxlength=\"40\" readonly")}
+        ${settingsFields("EMAIL",["email",profile.email],"type=\"email\" maxlength=\"254\" readonly")}
+        <label class="auth-field">STATUS<select name="status" disabled><option value="Active" ${profile.status === "Active" ? "selected" : ""}>Active</option><option value="Inactive" ${profile.status === "Inactive" ? "selected" : ""}>Inactive</option></select></label>
+        <button class="panel-link" type="button" data-settings-edit>EDIT STORE INFO ↗</button><button class="panel-link" type="submit" data-settings-save hidden>SAVE CHANGES ↗</button>
+      </form></div>
+      <div data-settings-section="payments" hidden><form data-settings-form="payments" class="auth-form">
+        ${Object.entries(paymentNames).map(([key,label]) => `<label class="auth-field"><input type="checkbox" name="${key}" ${settings.payments[key] ? "checked" : ""} /> ${label}</label>`).join("")}
+        <button class="panel-link" type="submit">SAVE CHANGES ↗</button>
+      </form></div>
+      <div data-settings-section="delivery" hidden><form data-settings-form="delivery" class="auth-form">
+        <div data-courier-list>${settings.couriers.map((courier,index) => `<div class="table-scroll" data-courier-row><label class="auth-field">COURIER<input name="name" value="${esc(courier.name)}" required maxlength="100" /></label><label class="auth-field">SHIPPING FEE (₱)<input name="shippingFee" type="number" value="${esc(courier.shippingFee)}" min="0" step="0.01" required /></label><label class="auth-field">ESTIMATED DAYS<input name="estimatedDays" type="number" value="${esc(courier.estimatedDays)}" min="0" step="1" required /></label><button type="button" class="panel-link" data-remove-courier aria-label="Remove ${esc(courier.name)}">REMOVE ↗</button></div>`).join("")}</div>
+        <button class="panel-link" type="button" data-add-courier>ADD COURIER ↗</button><button class="panel-link" type="submit">SAVE CHANGES ↗</button>
+      </form></div>
+      <div data-settings-section="receipt" hidden><form data-settings-form="receipt" class="auth-form">
+        ${settingsFields("LOW-STOCK THRESHOLD",["lowStockThreshold",receipt.lowStockThreshold],"type=\"number\" min=\"0\" step=\"1\" required")}
+        ${settingsFields("FREE SHIPPING MINIMUM (₱)",["freeShippingMinimum",receipt.freeShippingMinimum],"type=\"number\" min=\"0\" step=\"0.01\" required")}
+        ${settingsFields("CURRENCY",["currency",receipt.currency],"readonly required")}
+        ${settingsFields("RECEIPT HEADER",["header",receipt.header],"required maxlength=\"250\"")}
+        ${settingsFields("RECEIPT FOOTER",["footer",receipt.footer],"required maxlength=\"500\"")}
+        ${settingsFields("DAILY SYNC TIME",["dailySyncTime",receipt.dailySyncTime],"type=\"time\" required")}
+        <p class="panel-footnote">The sales summary is sent to the company system automatically at this time every day.</p>
+        <button class="panel-link" type="submit">SAVE CHANGES ↗</button>
+      </form></div>
+    </section>`;
   }
   function profilePanel(profile) {
     return `<section class="dashboard-panel table-panel module-panel" id="profile"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">MY ACCOUNT</div><h2>MY PROFILE</h2></div><button class="panel-link" type="button" data-action="change-password">PASSWORD ↗</button></div><div class="table-scroll"><table><tbody><tr><th>NAME</th><td>${esc(profile.name)}</td></tr><tr><th>EMAIL</th><td>${esc(profile.email)}</td></tr><tr><th>ROLE</th><td>${esc(profile.role)}</td></tr></tbody></table></div></section>`;
@@ -488,7 +525,7 @@
       <div class="dashboard-grid dashboard-grid-secondary"><section class="dashboard-panel table-panel active-products-panel" id="products"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">ACTIVE LISTINGS</div><h2>PRODUCTS</h2></div>${data.access.canManageProducts ? `<button class="panel-link" type="button" data-action="add-product">ADD PRODUCT ↗</button>` : ""}</div><div class="table-scroll"><table><thead><tr><th>PIECE</th><th>PRICE</th><th>ON HAND</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${productRows(data.products, data.access.canManageProducts)}</tbody></table></div><div class="panel-footnote">PRODUCT RECORDS AND STOCK ARE SAVED IN THE DATABASE</div></section></div>
       ${`<section class="dashboard-panel table-panel owner-inventory" id="inventory"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">NETWORK-WIDE STOCK</div><h2>INVENTORY WATCH</h2></div>${data.access.canManageProducts ? `<button class="panel-link" type="button" data-action="restock-pick">RECEIVE STOCK ↗</button>` : ""}</div><div class="inventory-list">${lowStockRows}</div></section>`}
       <section class="dashboard-panel table-panel module-panel" id="archived-products"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">INVENTORY / ARCHIVE</div><h2>ARCHIVED PRODUCTS</h2></div></div><div class="table-scroll"><table><thead><tr><th>PIECE</th><th>PRICE</th><th>ON HAND</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${archivedProductRows(data.archivedProducts || [], data.access.canManageProducts)}</tbody></table></div><div class="panel-footnote">RESTORING A PRODUCT MAKES IT ACTIVE IN THE STOREFRONT AGAIN.</div></section>
-      ${isOwner ? `${customersPanel(data.customers, data.customerAccounts || [], data.transactionScope)}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${placeholderPanels(data.access)}${profilePanel(data.access.profile)}
+      ${isOwner ? `${customersPanel(data.customers, data.customerAccounts || [], data.transactionScope)}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile)}
       <footer class="workspace-footer"><span>JACOH / OPERATIONS</span><span>LIVE DATABASE · ${esc(data.user.accountType.toUpperCase())} ACCOUNT</span><a href="/">BACK TO SHOP ↑</a></footer></main></div></div>`;
   }
 
@@ -600,6 +637,7 @@
       // Navigation and view state may change while the data request is in flight.
       const currentPanel = (navigationVersion === workspaceNavigationSequence && selectedPanel) || root.dataset.activeWorkspacePanel || "overview";
       const state = {
+        settingsTab: root.querySelector("[data-settings-tab].active")?.dataset.settingsTab || "profile",
         search: root.querySelector("[data-dashboard-search]")?.value || "",
         accountSearch: root.querySelector("[data-customer-account-search]")?.value || "",
         filter: root.querySelector("[data-order-filter].active")?.dataset.orderFilter || "all",
@@ -624,6 +662,7 @@
       if (accountSearch) accountSearch.value = state.accountSearch;
       root.querySelectorAll("[data-order-filter]").forEach((button) => { button.classList.toggle("active", button.dataset.orderFilter === state.filter); });
       selectWorkspacePanel(currentPanel, false, true);
+      root.querySelector('[data-settings-tab="' + state.settingsTab + '"]')?.click();
       applyWorkspaceFilters();
       const main = root.querySelector(".workspace-main");
       if (main) main.scrollTop = state.scroll;
@@ -640,6 +679,30 @@
   }
 
   root.addEventListener("submit", async (event) => {
+    const settingsForm = event.target.closest("[data-settings-form]");
+    if (settingsForm) {
+      event.preventDefault();
+      if (dashboardData?.access.role !== "owner" || !settingsForm.reportValidity()) return;
+      const section = settingsForm.dataset.settingsForm;
+      const settings = structuredClone(dashboardData.storeSettings);
+      settings._section = section;
+      const values = Object.fromEntries(new FormData(settingsForm).entries());
+      if (section === "profile") settings.profile = { ...values };
+      if (section === "payments") settings.payments = Object.fromEntries(Object.keys(paymentNames).map(key => [key, settingsForm.elements.namedItem(key).checked]));
+      if (section === "delivery") settings.couriers = [...settingsForm.querySelectorAll("[data-courier-row]")].map(row => ({
+        name: row.querySelector('[name="name"]').value, shippingFee: Number(row.querySelector('[name="shippingFee"]').value), estimatedDays: Number(row.querySelector('[name="estimatedDays"]').value)
+      }));
+      if (section === "receipt") settings.receipt = { ...values, lowStockThreshold: Number(values.lowStockThreshold), freeShippingMinimum: Number(values.freeShippingMinimum) };
+      const button = settingsForm.querySelector('[type="submit"]'); button.disabled = true;
+      try {
+        const result = await api.request("/api/admin/store-settings", { method: "PUT", body: JSON.stringify(settings) });
+        dashboardData.storeSettings = result.settings;
+        await refreshDashboard("Store settings saved.", "store-settings");
+        root.querySelector('[data-settings-tab="' + section + '"]')?.click();
+      } catch (error) { notify(error.message, "workspace-message"); }
+      finally { if (button.isConnected) button.disabled = false; }
+      return;
+    }
     const olapForm = event.target.closest("[data-olap-filter-form]");
     if (olapForm) { event.preventDefault(); if (olapForm.reportValidity()) await loadOlap(false); return; }
     const form = event.target.closest("[data-workspace-form]");
@@ -782,6 +845,29 @@
     }
   });
   root.addEventListener("click", (event) => {
+    const settingsTab = event.target.closest("[data-settings-tab]");
+    if (settingsTab) {
+      const selected = settingsTab.dataset.settingsTab;
+      root.querySelectorAll("[data-settings-tab]").forEach(button => { button.classList.toggle("active", button === settingsTab); button.setAttribute("aria-selected", String(button === settingsTab)); });
+      root.querySelectorAll("[data-settings-section]").forEach(section => { section.hidden = section.dataset.settingsSection !== selected; });
+      return;
+    }
+    if (event.target.closest("[data-settings-edit]")) {
+      const form = root.querySelector('[data-settings-form="profile"]');
+      form.querySelectorAll("input,select").forEach(field => { field.readOnly = false; field.disabled = false; });
+      form.querySelector("[data-settings-edit]").hidden = true;
+      form.querySelector("[data-settings-save]").hidden = false;
+      return;
+    }
+    if (event.target.closest("[data-add-courier]")) {
+      const list = root.querySelector("[data-courier-list]");
+      const row = document.createElement("div");
+      row.className = "table-scroll"; row.dataset.courierRow = "";
+      row.innerHTML = '<label class="auth-field">COURIER<input name="name" required maxlength="100" /></label><label class="auth-field">SHIPPING FEE (₱)<input name="shippingFee" type="number" min="0" step="0.01" required /></label><label class="auth-field">ESTIMATED DAYS<input name="estimatedDays" type="number" min="0" step="1" required /></label><button type="button" class="panel-link" data-remove-courier>REMOVE ↗</button>';
+      list.append(row); return;
+    }
+    const removeCourier = event.target.closest("[data-remove-courier]");
+    if (removeCourier) { removeCourier.closest("[data-courier-row]").remove(); return; }
     const filter = event.target.closest("[data-order-filter]");
     if (filter) {
       root.querySelectorAll("[data-order-filter]").forEach((item) => item.classList.toggle("active", item === filter));

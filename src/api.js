@@ -6,6 +6,7 @@ const {
   currentUser, startSession, endSession, activity, requireUser, randomToken, digest, clearCookie, SESSION_COOKIE, expiryDate
 } = require("./security");
 const paymongo = require("./paymongo");
+const { readStoreSettings, saveStoreSettings } = require("../db/store-settings");
 const { roleOf, workspaceAccess, canCallAdminApi } = require("../db/admin-access");
 const { phoneNumber, deliveryAddress } = require("./customer-address");
 
@@ -230,6 +231,7 @@ async function scopedOrderRows(pool, user, limit = 100, transactionScope = null)
 async function dashboard(pool, user, transactionScope = "live") {
   const ownerAccess = sharesStoreData(user); // team-wide operational data
   const access = workspaceAccess(user);
+  const storeSettings = await readStoreSettings(pool);
   const privateAccess = access?.role === "owner";
   const sellerParam = ownerAccess ? [] : [user.id];
   const salesScope = ownerAccess ? "" : " AND EXISTS (SELECT 1 FROM order_items x WHERE x.order_id=o.id AND x.seller_id=?)";
@@ -302,7 +304,8 @@ async function dashboard(pool, user, transactionScope = "live") {
     user: { ...safeUser(user), accountType: access.role },
     access,
     metrics: { grossSales: Number(metricRows[0].gross_sales), orders: Number(metricRows[0].orders), customers: Number(customerRows[0].customers), inquiries: Number(inquiryRows[0].inquiries) },
-    products: cleanProducts, archivedProducts, lowStock: cleanProducts.filter((product) => product.stock < 10), orders,
+    products: cleanProducts, archivedProducts, lowStock: cleanProducts.filter((product) => product.stock <= storeSettings.receipt.lowStockThreshold), orders,
+    storeSettings: privateAccess ? storeSettings : undefined,
     customers: customers.map((row) => ({ ...row, id: Number(row.id), orderCount: Number(row.orderCount), lifetimeSpend: Number(row.lifetimeSpend) })),
     stockMovements: movements.map((row) => ({ ...row, id: Number(row.id), quantityDelta: Number(row.quantityDelta) })),
     inquiries, topProducts: topProducts.map((row) => ({ ...row, unitsOrdered: Number(row.unitsOrdered) })),
@@ -1093,6 +1096,11 @@ async function dispatchApi(request, response, url, pool) {
   if (!user) return true;
   if (!canCallAdminApi(user, method, route)) return fail(response, 403, "Access denied", "access_denied");
   if (method === "GET" && route === "/api/admin/access") return json(response, 200, { access: workspaceAccess(user) });
+  if (route === "/api/admin/store-settings") {
+    if (roleOf(user) !== "owner") return fail(response, 403, "Access denied", "access_denied");
+    if (method === "GET") return json(response, 200, { settings: await readStoreSettings(pool) });
+    if (method === "PUT") return json(response, 200, { settings: await saveStoreSettings(pool, await readJson(request)) });
+  }
   if (method === "GET" && route === "/api/admin/profile") return json(response, 200, { profile: workspaceAccess(user).profile });
   if (method === "POST" && route === "/api/uploads/product-image") {
     const buffer = await readBuffer(request, 2 * 1024 * 1024);
