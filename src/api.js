@@ -7,6 +7,11 @@ const {
 } = require("./security");
 const paymongo = require("./paymongo");
 const productData = require("../db/products");
+let inventoryData;
+function inventoryDataLayer() {
+  if (!inventoryData) inventoryData = require("../db/inventory");
+  return inventoryData;
+}
 const { readStoreSettings, saveStoreSettings } = require("../db/store-settings");
 const { roleOf, workspaceAccess, canCallAdminApi } = require("../db/admin-access");
 const { phoneNumber, deliveryAddress } = require("./customer-address");
@@ -299,7 +304,9 @@ async function dashboard(pool, user, transactionScope = "live") {
     const [logs] = await pool.execute("SELECT a.id,a.event_type event,a.details,u.full_name actor,a.created_at createdAt FROM activity_logs a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.created_at DESC LIMIT 100");
     activityRows = logs;
   }
+  const inventory = await inventoryDataLayer().loadInventory(pool, storeSettings);
   return {
+    ...inventory,
     transactionScope,
     generatedAt: new Date().toISOString(),
     user: { ...safeUser(user), accountType: access.role },
@@ -1230,21 +1237,27 @@ async function dispatchApi(request, response, url, pool) {
 
   }
 
+  if (method === "POST" && route === "/api/suppliers") {
+    const supplier = await inventoryDataLayer().createSupplier(pool, user, await readJson(request));
+    return json(response, 201, { ok: true, supplier });
+  }
+  if (method === "POST" && route === "/api/stock-orders") {
+    const settings = await readStoreSettings(pool);
+    const order = await inventoryDataLayer().createStockOrder(pool, user, await readJson(request), settings.couriers);
+    return json(response, 201, order);
+  }
+  const stockOrderRoute = route.match(/^\/api\/stock-orders\/([a-z0-9-]+)$/i);
+  if (method === "PATCH" && stockOrderRoute) {
+    const body = await readJson(request);
+    const result = String(body.status || "").toLowerCase() === "received"
+      ? await inventoryDataLayer().receiveStockOrder(pool, user, stockOrderRoute[1])
+      : await inventoryDataLayer().changeStockOrderStatus(pool, user, stockOrderRoute[1], String(body.status || "").toLowerCase());
+    return json(response, 200, result);
+  }
   const stockRoute = route.match(/^\/api\/products\/([a-z0-9-]+)\/stock$/i);
   if (method === "POST" && stockRoute) {
-    const body = await readJson(request); const quantity = Number(body.quantity); const reference = text(body.reference || "Manual restock", 64, "Reference", false);
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100000) return fail(response, 400, "Enter a restock quantity from 1 to 100,000.", "invalid_quantity");
-    const connection = await pool.getConnection();
-    try {
-      await connection.beginTransaction();
-      const [rows] = await connection.execute("SELECT id,seller_id,name FROM products WHERE id=? AND active=1 FOR UPDATE", [stockRoute[1]]); const product = rows[0];
-      if (!product) { await connection.rollback(); return fail(response, 404, "Product not found.", "product_not_found"); }
-      const variant = await productData.adjustVariantStock(connection, product.id, { variantId: body.variantId }, quantity);
-      await connection.execute("INSERT INTO stock_movements (product_id,seller_id,actor_user_id,variant_id,movement_type,quantity_delta,reference_id) VALUES (?,?,?,?,'restock',?,?)", [product.id, product.seller_id, user.id, variant.id, quantity, reference]);
-      await connection.commit(); await activity(pool, user.id, "stock.received", `${product.name} +${quantity}`);
-      return json(response, 200, { ok: true });
-    } catch (error) { await connection.rollback(); throw error; }
-    finally { connection.release(); }
+    const result = await inventoryDataLayer().receiveStockDirect(pool, user, stockRoute[1], await readJson(request));
+    return json(response, 200, result);
   }
 
   if (method === "GET" && route === "/api/staff") {

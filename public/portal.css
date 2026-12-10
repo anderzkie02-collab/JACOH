@@ -548,9 +548,12 @@ body.customer-inquiries-active > :not(#customer-inquiries-page) { display: none 
 .product-variant-row input { min-width: 0; width: 100%; }
 .product-variant-row input[type="color"] { padding: 4px; }
 .product-variant-row .workspace-form-cancel { align-self: end; min-height: 38px; }
+.stock-order-item-row { grid-template-columns: minmax(0,1fr) minmax(110px,.35fr) auto; }
+.stock-order-item-row .workspace-form-cancel { align-self: end; min-height: 38px; }
 @media (max-width: 960px) {
   .product-catalog-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .product-variant-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .product-variant-row .workspace-form-cancel { justify-self: start; }
+  .stock-order-item-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media (max-width: 480px) { .product-catalog-filters { grid-template-columns: minmax(0,1fr); } }
