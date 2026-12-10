@@ -213,8 +213,9 @@ function transactionScopeFromUrl(url) {
 }
 
 function transactionCondition(scope, alias = "o") {
-  if (!["live", "demo"].includes(scope)) throw Object.assign(new Error("Invalid transaction scope."), { statusCode: 400 });
+  if (!["live", "demo", "all"].includes(scope)) throw Object.assign(new Error("Invalid transaction scope."), { statusCode: 400 });
   if (!["o", "so"].includes(alias)) throw new Error("Invalid order alias.");
+  if (scope === "all") return "1=1";
   return alias + ".id " + (scope === "demo" ? "LIKE" : "NOT LIKE") + " 'JH-TEST-%'";
 }
 
@@ -235,7 +236,7 @@ async function scopedOrderRows(pool, user, limit = 100, transactionScope = null)
   return rows.map((row) => ({ ...row, statusLabel: statusLabels[row.status], logisticsName: logisticsName(row.logisticsProvider), total: Number(row.total), itemQuantity: Number(row.item_quantity) }));
 }
 
-async function dashboard(pool, user, transactionScope = "live") {
+async function dashboard(pool, user, transactionScope = "all") {
   const ownerAccess = sharesStoreData(user); // team-wide operational data
   const access = workspaceAccess(user);
   const storeSettings = await readStoreSettings(pool);
@@ -1122,17 +1123,17 @@ async function dispatchApi(request, response, url, pool) {
     try { return json(response, 200, await olapSummary(pool, url)); }
     catch (error) { if (error.statusCode) return fail(response, error.statusCode, error.message, "invalid_olap_filter"); throw error; }
   }
-  if (method === "GET" && route === "/api/dashboard") return json(response, 200, await dashboard(pool, user, transactionScopeFromUrl(url)));
-  if (method === "GET" && route === "/api/orders") return json(response, 200, { orders: await scopedOrderRows(pool, user, 100, transactionScopeFromUrl(url)) });
+  if (method === "GET" && route === "/api/dashboard") return json(response, 200, await dashboard(pool, user, "all"));
+  if (method === "GET" && route === "/api/orders") return json(response, 200, { orders: await scopedOrderRows(pool, user, 100, "all") });
   if (method === "GET" && route === "/api/customers") {
     if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
-    const data = await dashboard(pool, user, transactionScopeFromUrl(url));
+    const data = await dashboard(pool, user, "all");
     return json(response, 200, { customers: data.customerDirectory, filterOptions: data.customerFilterOptions });
   }
   const customerProfileRoute = route.match(/^\/api\/customers\/(customer|user)-(\d+)$/);
   if (method === "GET" && customerProfileRoute) {
     if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
-    const transactionScope = transactionScopeFromUrl(url);
+    const transactionScope = "all";
     const profile = await customerDirectoryData.loadCustomerProfile(pool, customerProfileRoute[1] + "-" + customerProfileRoute[2], transactionScope);
     if (!profile) return fail(response, 404, "Customer not found.", "customer_not_found");
     profile.orders = profile.orders.map(order => ({ ...order, statusLabel: statusLabels[order.status] || order.status }));
@@ -1155,9 +1156,9 @@ async function dispatchApi(request, response, url, pool) {
       throw error;
     }
   }
-  if (method === "GET" && route === "/api/inquiries") { const data = await dashboard(pool, user, transactionScopeFromUrl(url)); return json(response, 200, { inquiries: data.inquiries }); }
+  if (method === "GET" && route === "/api/inquiries") { const data = await dashboard(pool, user, "all"); return json(response, 200, { inquiries: data.inquiries }); }
   if (method === "GET" && route === "/api/reports") {
-    const data = await dashboard(pool, user, transactionScopeFromUrl(url));
+    const data = await dashboard(pool, user, "all");
     return json(response, 200, { metrics: data.metrics, dailyRevenue: data.dailyRevenue, topProducts: data.topProducts });
   }
 
@@ -1295,7 +1296,7 @@ async function dispatchApi(request, response, url, pool) {
 
   if (method === "GET" && route === "/api/staff") {
     if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
-    const data = await dashboard(pool, user, transactionScopeFromUrl(url)); return json(response, 200, { staff: data.staff, sellers: data.sellers });
+    const data = await dashboard(pool, user, "all"); return json(response, 200, { staff: data.staff, sellers: data.sellers });
   }
   if (method === "POST" && route === "/api/staff") {
     if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");

@@ -8,6 +8,7 @@ const STATUS_OPTIONS = [
 ];
 
 function transactionScopeClause(scope) {
+  if (scope === "all") return "o.id IS NOT NULL";
   if (scope !== "live" && scope !== "demo") throw Object.assign(new Error("Choose live or demo transactions."), { statusCode: 400 });
   return scope === "demo" ? "o.id LIKE 'JH-TEST-%'" : "o.id NOT LIKE 'JH-TEST-%'";
 }

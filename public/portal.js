@@ -15,9 +15,10 @@
   let workspaceNavigationSequence = 0;
   let olapSequence = 0;
   function dashboardPath() {
-    return "/api/dashboard" + (transactionScope ? "?transactions=" + encodeURIComponent(transactionScope) : "");
+    return "/api/dashboard";
   }
   function scopeLabel(data) {
+    if (data.transactionScope === "all") return "All recorded transactions";
     return data.transactionScope === "demo" ? "Demo transactions" : "Live and cash on delivery";
   }
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -246,15 +247,15 @@
     if (!dashboardData) return notify("Report data is not ready yet.");
     const data = dashboardData;
     const rows = [
-      ["JACOH OPERATIONS REPORT"], ["Generated", new Date().toISOString()], ["Scope", data.user.accountType === "owner" ? "Owner / store-wide" : `Staff / ${data.user.name}`], ["Transactions", scopeLabel(data)],
-      [], ["SUMMARY"], ["Metric", "Value"], [data.transactionScope === "demo" ? "Demo order value (PHP, no real payment)" : "Confirmed online / COD order value (PHP)", data.metrics.grossSales], ["Orders", data.metrics.orders], ["Customers", data.metrics.customers], ["Open inquiries", data.metrics.inquiries],
+      ["JACOH OPERATIONS REPORT"], ["Generated", new Date().toISOString()], ["Scope", data.user.accountType === "owner" ? "Owner / store-wide" : `Staff / ${data.user.name}`], ["Transactions", "All recorded transactions"],
+      [], ["SUMMARY"], ["Metric", "Value"], ["Combined order value (PHP; includes test-mode payments)", data.metrics.grossSales], ["Orders", data.metrics.orders], ["Customers", data.metrics.customers], ["Open inquiries", data.metrics.inquiries],
       [], ["DAILY ORDER VALUE - LAST 30 DAYS"], ["Date", "Order value (PHP)"], ...data.dailyRevenue.map((item) => [reportDate(item.day), item.revenue]),
       [], ["TOP PRODUCTS"], ["Product", "Units ordered"], ...data.topProducts.map((item) => [item.name, item.unitsOrdered]),
       [], ["RECENT ORDERS"], ["Order ID", "Items", "Total due (PHP)", "Status", "Created"], ...data.orders.map((item) => [item.id, item.items, item.total, item.status, reportDate(item.created_at, true)])
     ];
     const csv = "\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a"); link.href = url; link.download = `jacoh-${data.user.accountType}-${data.transactionScope}-report-${new Date().toISOString().slice(0, 10)}.csv`; link.click();
+    const link = document.createElement("a"); link.href = url; link.download = `jacoh-${data.user.accountType}-all-transactions-report-${new Date().toISOString().slice(0, 10)}.csv`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify("Your account-scoped CSV report has been downloaded.");
   }
@@ -420,7 +421,7 @@
   function orderRows(orders) {
     if (!orders.length) return `<tr><td colspan="6" class="empty-table">No orders yet. New customer checkouts will appear here.</td></tr>`;
     return orders.map((order) => {
-      const paymentLabel = order.id.startsWith("JH-TEST-") ? "DEMO PAYMENT · NO MONEY CHARGED" : order.paymentMethod === "cash_on_delivery"
+      const paymentLabel = order.paymentMethod === "cash_on_delivery"
         ? "COD · DUE ON DELIVERY"
         : order.paymentStatus === "paid" ? "PAID ONLINE" : "PAYMENT PENDING";
       const statusControl = order.status === "awaiting_payment" || order.status === "completed" || order.status === "cancelled"
@@ -534,7 +535,7 @@
       '</div><div id="customer-directory"><div class="table-scroll"><table><thead><tr><th>NAME</th><th>EMAIL / PHONE</th><th>LOCATION</th><th>ORDERS</th><th>TOTAL SPENT</th><th>LAST ORDER</th><th>TYPE</th><th>STATUS</th><th>VIEW</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<p class="customer-search-empty" data-customer-directory-empty hidden>No customers match the selected search and filters.</p></div>' +
       '<div data-customer-profile-slot hidden></div>' +
-      '<div class="panel-footnote">COMPLETED ORDERS · ' + customers.length + ' CUSTOMER RECORDS · ' + (transactionScope === "demo" ? "DEMO TRANSACTIONS" : "LIVE TRANSACTIONS") + '</div></section>';
+      '<div class="panel-footnote">COMPLETED ORDERS · ' + customers.length + ' CUSTOMER RECORDS</div></section>';
   }
   function customerProfilePanel(profile) {
     const accountSection = profile.account
@@ -574,8 +575,7 @@
     slot.innerHTML = '<section class="customer-access-panel"><p>Loading customer profile…</p></section>';
     directory.hidden = true;
     try {
-      const query = "?transactions=" + encodeURIComponent(transactionScope);
-      const profile = await api.request("/api/customers/" + encodeURIComponent(key) + query);
+      const profile = await api.request("/api/customers/" + encodeURIComponent(key));
       if (slot.dataset.customerKey !== key) return;
       slot.innerHTML = customerProfilePanel(profile);
     } catch (error) {
@@ -845,7 +845,6 @@
     root.dataset.workspaceName = data.user.name;
     const nav = data.access.menu;
     const metric = data.metrics;
-    const isDemo = data.transactionScope === "demo";
     const low = data.lowStock;
     const navLinks = nav.map(({id,label,mark},index) => `<a class="workspace-nav-link ${index===0?"active":""}" href="#${id}" data-workspace-nav="${id}" data-workspace-label="${label}" ${index===0?'aria-current="page"':""}>${icon(mark)}<span>${label}</span></a>`).join("");
     const topProducts = data.topProducts.length ? data.topProducts.map((item,index) => `<div class="stock-alert"><span class="alert-number">${String(index+1).padStart(2,"0")}</span><div><strong>${esc(item.name)}</strong><small>${item.unitsOrdered} units ordered</small></div></div>`).join("") : `<p class="empty-table">Top products appear after the first orders.</p>`;
@@ -853,12 +852,12 @@
     const ownerModules = isOwner ? `${sellerPanel(data.sellers)}${staffPanel(data)}${activityPanel(data.activity)}${analyticsPanel()}` : "";
     return `<div class="workspace-layout"><aside class="workspace-sidebar">${logo()}<div class="workspace-role-label">${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}<span class="preview-tag">LIVE</span></div><div class="workspace-nav-label">${isOwner?"ADMIN TOOLS":"STAFF TOOLS"}</div><nav class="workspace-nav" aria-label="${isOwner?"Admin":"Staff"} navigation">${navLinks}</nav><div class="sidebar-spacer"></div><div class="workspace-help"><span>J</span><div><strong>${esc(data.user.name)}</strong><small>${esc(data.user.email)}</small></div><b>↗</b></div><button class="sidebar-store-link" type="button" data-action="logout">← SIGN OUT</button></aside>
       <div class="workspace-main"><header class="workspace-topbar"><div class="workspace-crumb"><span>JACOH /</span> ${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}</div><div class="workspace-top-actions"><span class="sample-data-label"><i></i> LIVE DATABASE CONNECTION</span><button class="workspace-account-link" type="button" data-action="change-password">PASSWORD</button><button class="workspace-avatar" type="button" data-action="profile" aria-label="My profile" title="My profile">${esc(data.user.name.split(/\s+/).map((x)=>x[0]).join("").slice(0,2).toUpperCase())}</button></div></header>
-      <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"STAFF"}</div><h1>DASHBOARD</h1><p>${isOwner?"Your store activity at a glance.":`${esc(data.user.name)} · your staff workspace.`}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div class="transaction-sync-tools"><label>TRANSACTIONS <select data-transaction-scope aria-label="Choose live or demo transactions"><option value="live"${isDemo ? "" : " selected"}>Live &amp; cash on delivery</option><option value="demo"${isDemo ? " selected" : ""}>Demo / test payments</option></select></label><button class="panel-link" type="button" data-action="refresh-dashboard">REFRESH ↻</button><span data-sync-status role="status">Updated ${esc(dateTime(data.generatedAt))} · auto refresh every 15 seconds</span><p>${isDemo ? "DEMO DATA — simulated payments only. No real money collected." : "LIVE DATA — confirmed online payments and cash-on-delivery orders. Test payments are shown in the Demo view."}</p></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>
-      <section class="metric-grid" aria-label="Live business metrics">${statCard(isDemo ? "DEMO ORDER VALUE" : "ORDER VALUE",money(metric.grossSales),isDemo ? "Simulated payments · not revenue" : "Confirmed online payments / COD due","₱")}${statCard("ORDERS",metric.orders,isDemo ? "Confirmed demo orders" : "Confirmed online / COD orders","↗")}${statCard("CUSTOMERS",metric.customers,"Customers with orders","♙")}${isOwner ? statCard("INQUIRIES",metric.inquiries,"Awaiting resolution","!") : statCard("PRODUCTS",data.products.length,"Active listings","⬡")}</section>
-      ${isOwner ? `<div class="dashboard-grid dashboard-grid-main"><section class="dashboard-panel sales-panel" id="reports"><div class="panel-heading"><div><div class="eyebrow">ORDER VALUE OVERVIEW</div><h2>${isDemo ? "Demo transactions" : "Online &amp; COD performance"}</h2></div><button type="button" class="panel-link" data-action="download-report">DOWNLOAD CSV ↗</button></div><div class="sales-total"><strong>${money(metric.grossSales)}</strong></div>${chartMarkup(data.dailyRevenue)}<div class="chart-foot"><span>LAST 30 DAYS AVAILABLE IN CSV</span><span>${isDemo ? "DEMO VALUE · NO REAL PAYMENT" : "ONLINE PAID / COD DUE"}</span><span>PHP</span></div></section><section class="dashboard-panel quick-panel"><div class="panel-heading"><div><div class="eyebrow">TOP ORDERED PRODUCTS</div><h2>By order quantity</h2></div><a href="#orders" class="panel-link">VIEW ORDERS ↗</a></div>${topProducts}</section></div>` : ""}
+      <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"STAFF"}</div><h1>DASHBOARD</h1><p>${isOwner?"Your store activity at a glance.":`${esc(data.user.name)} · your staff workspace.`}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div class="transaction-sync-tools"><label>PAYMENTS <span>ALL TRANSACTIONS</span></label><button class="panel-link" type="button" data-action="refresh-dashboard">REFRESH ↻</button><span data-sync-status role="status">Updated ${esc(dateTime(data.generatedAt))} · auto refresh every 15 seconds</span><p>Orders and totals are combined in one view. Test-mode payments are simulated and are not real collected revenue.</p></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>
+      <section class="metric-grid" aria-label="Live business metrics">${statCard("ORDER VALUE",money(metric.grossSales),"All recorded payments, including test mode","₱")}${statCard("ORDERS",metric.orders,"All recorded order transactions","↗")}${statCard("CUSTOMERS",metric.customers,"Customers with orders","♙")}${isOwner ? statCard("INQUIRIES",metric.inquiries,"Awaiting resolution","!") : statCard("PRODUCTS",data.products.length,"Active listings","⬡")}</section>
+      ${isOwner ? `<div class="dashboard-grid dashboard-grid-main"><section class="dashboard-panel sales-panel" id="reports"><div class="panel-heading"><div><div class="eyebrow">ORDER VALUE OVERVIEW</div><h2>All payment activity</h2></div><button type="button" class="panel-link" data-action="download-report">DOWNLOAD CSV ↗</button></div><div class="sales-total"><strong>${money(metric.grossSales)}</strong></div>${chartMarkup(data.dailyRevenue)}<div class="chart-foot"><span>LAST 30 DAYS AVAILABLE IN CSV</span><span>ALL RECORDED TRANSACTIONS</span><span>PHP</span></div></section><section class="dashboard-panel quick-panel"><div class="panel-heading"><div><div class="eyebrow">TOP ORDERED PRODUCTS</div><h2>By order quantity</h2></div><a href="#orders" class="panel-link">VIEW ORDERS ↗</a></div>${topProducts}</section></div>` : ""}
       <section class="dashboard-panel table-panel" id="orders"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">${isOwner?"ADMIN / STORE ACTIVITY":"STAFF / STORE ACTIVITY"}</div><h2>RECENT ORDERS</h2></div><div class="table-tools"><input type="search" data-dashboard-search placeholder="Search orders" aria-label="Search orders" /></div></div><div class="order-filters" role="group" aria-label="Filter orders"><button class="active" type="button" data-order-filter="all">ALL</button><button type="button" data-order-filter="to_pack">TO PACK</button><button type="button" data-order-filter="processing">PROCESSING</button><button type="button" data-order-filter="completed">COMPLETED</button></div><div class="table-scroll"><table><thead><tr><th>ORDER</th><th>PIECE</th><th>CUSTOMER</th><th>TOTAL</th><th>STATUS</th><th>UPDATE</th></tr></thead><tbody>${orderRows(data.orders)}</tbody></table></div><div class="panel-footnote">ORDERS AND INVENTORY UPDATE LIVE</div></section>
       ${productCatalogPanel(data)}${inventoryPanel(data)}
-      ${isOwner ? `${customersPanel(data.customerDirectory || [], data.customerFilterOptions || {}, data.transactionScope)}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile)}
+      ${isOwner ? `${customersPanel(data.customerDirectory || [], data.customerFilterOptions || {})}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile)}
       <footer class="workspace-footer"><span>JACOH / OPERATIONS</span><span>LIVE DATABASE · ${esc(data.user.accountType.toUpperCase())} ACCOUNT</span><a href="/">BACK TO SHOP ↑</a></footer></main></div></div>`;
   }
 
@@ -890,7 +889,6 @@
       const { access } = await api.request("/api/admin/access");
       if (pathname !== access.home && pathname !== "/seller") { window.location.replace(access.home + "?access=denied#overview"); return; }
       const data = await api.request(dashboardPath());
-      transactionScope = data.transactionScope;
       dashboardData = data;
       root.innerHTML = dashboard(data);
       selectWorkspacePanel(location.hash.slice(1) || adminPath?.[2] || "overview");
@@ -991,7 +989,6 @@
         windowScroll: window.scrollY,
         tables: [...root.querySelectorAll(".table-scroll")].map((table) => table.scrollLeft)
       };
-      transactionScope = data.transactionScope;
       dashboardData = data;
       ++olapSequence;
       olapData = null;
@@ -1222,21 +1219,6 @@
     if (event.target.closest("#product-catalog")) applyProductFilters();
     if (event.target.closest("#inventory")) applyInventoryFilters();
     if (event.target.closest("#customers")) applyWorkspaceFilters();
-    const scope = event.target.closest("[data-transaction-scope]");
-    if (scope) {
-      const previous = transactionScope;
-      transactionScope = scope.value;
-      try {
-        await refreshDashboard("Showing " + (scope.value === "demo" ? "demo transactions." : "live and cash-on-delivery transactions."));
-        try { localStorage.setItem("jacoh-transaction-scope", transactionScope); } catch { /* Session preference still works. */ }
-      } catch (error) {
-        transactionScope = previous;
-        const current = root.querySelector("[data-transaction-scope]");
-        if (current) current.value = previous;
-        notify(error.message, "workspace-message");
-      }
-      return;
-    }
     const suspensionType = event.target.closest('[name="suspensionType"]');
     if (suspensionType) {
       const durationField = root.querySelector("[data-suspension-duration]");
