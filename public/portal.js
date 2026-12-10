@@ -627,7 +627,7 @@
   async function refreshDashboard(message, selectedPanel, { background = false } = {}) {
     if (!dashboardData) return;
     const openForm = root.querySelector("#workspace-form-slot");
-    if (background && (document.hidden || dashboardRequests || (openForm && !openForm.hidden) || root.querySelector("input:focus,select:focus,textarea:focus"))) return;
+    if (background && (document.hidden || dashboardRequests || root.dataset.activeWorkspacePanel === "store-settings" || (openForm && !openForm.hidden) || root.querySelector("input:focus,select:focus,textarea:focus"))) return;
     const version = ++dashboardSequence;
     const navigationVersion = workspaceNavigationSequence;
     dashboardRequests++;
