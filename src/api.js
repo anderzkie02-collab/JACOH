@@ -396,7 +396,7 @@ async function dashboardDataVersion(pool) {
       "COALESCE((SELECT MAX(created_at) FROM stock_movements),'epoch'::timestamptz)," +
       "COALESCE((SELECT MAX(updated_at) FROM customers),'epoch'::timestamptz)," +
       "COALESCE((SELECT MAX(updated_at) FROM inquiries),'epoch'::timestamptz)," +
-      "COALESCE((SELECT MAX(updated_at) FROM product_reviews),'epoch'::timestamptz)," +
+      "COALESCE((SELECT MAX(updated_at) FROM product_review_entries),'epoch'::timestamptz)," +
       "COALESCE((SELECT MAX(updated_at) FROM customer_account_suspensions),'epoch'::timestamptz)," +
       "COALESCE((SELECT MAX(updated_at) FROM users),'epoch'::timestamptz)," +
       "COALESCE((SELECT MAX(updated_at) FROM store_settings),'epoch'::timestamptz)," +
@@ -581,10 +581,10 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
       ? pool.execute("SELECT i.id,i.customer_name name,i.customer_email email,i.product_id productId,p.name productName,i.subject,i.message,i.status,i.response,i.created_at createdAt,i.responded_at respondedAt,i.responded_by respondedBy,reply_user.full_name respondentName FROM inquiries i LEFT JOIN products p ON p.id=i.product_id LEFT JOIN users reply_user ON reply_user.id=i.responded_by ORDER BY i.created_at DESC LIMIT 100")
       : Promise.resolve([[]]),
     ownerOnly
-      ? pool.execute("SELECT r.id,r.rating,r.comment,r.created_at createdAt,u.full_name customer,u.email customerEmail,p.name product FROM product_reviews r JOIN users u ON u.id=r.user_id JOIN products p ON p.id=r.product_id ORDER BY r.created_at DESC LIMIT 100")
+      ? pool.execute("SELECT r.id,r.rating,r.comment,r.created_at createdAt,u.full_name customer,u.email customerEmail,p.name product FROM product_review_entries r JOIN users u ON u.id=r.user_id JOIN products p ON p.id=r.product_id ORDER BY r.created_at DESC LIMIT 100")
       : Promise.resolve([[]]),
     ownerOnly
-      ? pool.execute("SELECT (SELECT COUNT(*)::int FROM inquiries) inquiries,(SELECT COUNT(*)::int FROM product_reviews) reviews")
+      ? pool.execute("SELECT (SELECT COUNT(*)::int FROM inquiries) inquiries,(SELECT COUNT(*)::int FROM product_review_entries) reviews")
       : Promise.resolve([[{ inquiries: 0, reviews: 0 }]]),
     privateAccess
       ? pool.execute("SELECT COUNT(*)::int open_count FROM inquiries WHERE status='open'")
@@ -1039,8 +1039,8 @@ async function dispatchApi(request, response, url, pool) {
   }
   const publicReviewsRoute = route.match(/^\/api\/products\/([a-z0-9-]+)\/reviews$/i);
   if (method === "GET" && publicReviewsRoute) {
-    const [[summary]] = await pool.execute("SELECT COUNT(*) total,COALESCE(ROUND(AVG(rating),1),0) average FROM product_reviews WHERE product_id=?", [publicReviewsRoute[1]]);
-    const [rows] = await pool.execute("SELECT r.id,r.rating,r.comment,r.created_at createdAt,u.full_name reviewerName FROM product_reviews r JOIN users u ON u.id=r.user_id WHERE r.product_id=? ORDER BY r.created_at DESC LIMIT 50", [publicReviewsRoute[1]]);
+    const [[summary]] = await pool.execute("SELECT COUNT(*) total,COALESCE(ROUND(AVG(rating),1),0) average FROM product_review_entries WHERE product_id=?", [publicReviewsRoute[1]]);
+    const [rows] = await pool.execute("SELECT r.id,r.rating,r.comment,r.created_at createdAt,u.full_name reviewerName FROM product_review_entries r JOIN users u ON u.id=r.user_id WHERE r.product_id=? ORDER BY r.created_at DESC LIMIT 50", [publicReviewsRoute[1]]);
     return json(response, 200, { summary: { count: Number(summary.total), average: Number(summary.average) }, reviews: rows.map((row) => ({ id: Number(row.id), rating: Number(row.rating), comment: row.comment, createdAt: row.createdAt, reviewer: publicName(row.reviewerName) })) });
   }
   const uploadRead = route.match(/^\/api\/uploads\/([a-f0-9]{32})$/);
@@ -1407,7 +1407,7 @@ async function dispatchApi(request, response, url, pool) {
     }
     if (method === "GET" && route === "/api/customer/orders") {
       const [orders] = await pool.execute("SELECT o.id,o.status,o.payment_method paymentMethod,o.payment_status paymentStatus,CASE WHEN o.payment_status='pending' THEN o.payment_checkout_url ELSE NULL END paymentCheckoutUrl,o.logistics_provider logisticsProvider,o.subtotal,o.delivery_fee deliveryFee,o.total,o.created_at createdAt,o.updated_at updatedAt FROM orders o JOIN customers c ON c.id=o.customer_id WHERE c.user_id=? ORDER BY o.created_at DESC LIMIT 50", [customer.id]);
-      const [items] = await pool.execute("SELECT oi.order_id orderId,oi.product_id productId,oi.item_name itemName,oi.unit_price unitPrice,oi.quantity,oi.selected_size selectedSize,oi.selected_color selectedColor,p.image,r.rating reviewRating,r.comment reviewComment FROM order_items oi JOIN orders o ON o.id=oi.order_id JOIN customers c ON c.id=o.customer_id LEFT JOIN products p ON p.id=oi.product_id LEFT JOIN product_reviews r ON r.product_id=oi.product_id AND r.user_id=c.user_id WHERE c.user_id=? ORDER BY oi.id", [customer.id]);
+      const [items] = await pool.execute("SELECT oi.order_id orderId,oi.product_id productId,oi.item_name itemName,oi.unit_price unitPrice,oi.quantity,oi.selected_size selectedSize,oi.selected_color selectedColor,p.image,r.rating reviewRating,r.comment reviewComment FROM order_items oi JOIN orders o ON o.id=oi.order_id JOIN customers c ON c.id=o.customer_id LEFT JOIN products p ON p.id=oi.product_id LEFT JOIN product_review_entries r ON r.product_id=oi.product_id AND r.user_id=c.user_id AND r.order_id=oi.order_id WHERE c.user_id=? ORDER BY oi.id", [customer.id]);
       return json(response, 200, { logisticsOptions: logisticsProviders, orders: orders.map((order) => ({ ...order,
         paymentTestMode: order.paymentMethod === "paymongo" && order.id.startsWith("JH-TEST-"),
         logisticsName: logisticsName(order.logisticsProvider),
@@ -1468,9 +1468,10 @@ async function dispatchApi(request, response, url, pool) {
     if (method === "POST" && reviewPost) {
       const body = await readJson(request); const rating = Number(body.rating); const comment = text(body.comment || "", 1000, "Review", false);
       if (!Number.isInteger(rating) || rating < 1 || rating > 5) return fail(response, 400, "Choose a rating from 1 to 5 stars.", "invalid_rating");
-      const [eligible] = await pool.execute("SELECT o.id FROM orders o JOIN customers c ON c.id=o.customer_id JOIN order_items oi ON oi.order_id=o.id WHERE c.user_id=? AND oi.product_id=? AND o.status='completed' ORDER BY o.updated_at DESC LIMIT 1", [customer.id, reviewPost[1]]);
+      const orderId = text(body.orderId || "", 24, "Order ID");
+      const [eligible] = await pool.execute("SELECT o.id FROM orders o JOIN customers c ON c.id=o.customer_id JOIN order_items oi ON oi.order_id=o.id WHERE c.user_id=? AND oi.product_id=? AND o.id=? AND o.status='completed' LIMIT 1", [customer.id, reviewPost[1], orderId]);
       if (!eligible.length) return fail(response, 403, "You can review a product after your order has been delivered.", "review_not_allowed");
-      await pool.execute("INSERT INTO product_reviews (product_id,user_id,order_id,rating,comment) VALUES (?,?,?,?,?) ON CONFLICT (user_id,product_id) DO UPDATE SET rating=EXCLUDED.rating,comment=EXCLUDED.comment,order_id=EXCLUDED.order_id,updated_at=now()", [reviewPost[1], customer.id, eligible[0].id, rating, comment]);
+      await pool.execute("INSERT INTO product_order_reviews (product_id,user_id,order_id,rating,comment) VALUES (?,?,?,?,?) ON CONFLICT (user_id,product_id,order_id) DO UPDATE SET rating=EXCLUDED.rating,comment=EXCLUDED.comment,updated_at=now()", [reviewPost[1], customer.id, eligible[0].id, rating, comment]);
       await activity(pool, customer.id, "review.saved", `${reviewPost[1]} ${rating}/5`);
       return json(response, 200, { ok: true });
     }
