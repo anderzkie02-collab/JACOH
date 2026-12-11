@@ -15,11 +15,12 @@ function inventoryDataLayer() {
   return inventoryData;
 }
 const { readStoreSettings, saveStoreSettings } = require("../db/store-settings");
-const { roleOf, workspaceAccess, canCallAdminApi } = require("../db/admin-access");
+const { roleOf, workspaceAccess, canCallAdminApi, ADMIN_PASSWORD_POLICY } = require("../db/admin-access");
 const { phoneNumber, deliveryAddress } = require("./customer-address");
 
 const freeDelivery = 3500;
 const deliveryFee = 120;
+const MAX_ADMIN_PROFILE_PHOTO_BYTES = 2 * 1024 * 1024;
 const validStatuses = new Set(["awaiting_payment", "to_pack", "processing", "ready_to_ship", "out_for_delivery", "completed", "cancelled"]);
 const transitions = {
   to_pack: ["processing", "cancelled"], processing: ["ready_to_ship", "out_for_delivery", "cancelled"],
@@ -498,9 +499,23 @@ async function searchAdminData(pool, user, rawQuery) {
   return {results};
 }
 
+async function loadAdminProfile(pool, user) {
+  const [rows] = await pool.execute("SELECT u.email,u.full_name name,u.phone,u.account_type accountType,EXISTS(SELECT 1 FROM public.admin_profile_photos p WHERE p.user_id=u.id) hasPhoto FROM public.users u WHERE u.id=? AND u.account_type IN (?,?) LIMIT 1", [user.id, "owner", "seller"]);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    name: row.name, email: row.email, phone: row.phone || "",
+    role: roleOf(row.accountType) === "owner" ? "Owner" : "Staff",
+    photoUrl: row.hasPhoto ? "/api/admin/profile/photo" : ""
+  };
+}
 async function dashboard(pool, user, transactionScope = "all", requestedPeriod = "today") {
   const ownerAccess = sharesStoreData(user); // team-wide operational data
   const access = workspaceAccess(user);
+  if (access) {
+    access.profile = await loadAdminProfile(pool, user) || access.profile;
+    access.passwordPolicy = ADMIN_PASSWORD_POLICY;
+  }
   const storeSettings = await readStoreSettings(pool);
   const privateAccess = access?.role === "owner";
   const selectedDashboardPeriod = privateAccess && DASHBOARD_PERIODS.some(item => item.key === requestedPeriod) ? requestedPeriod : "today";
@@ -1407,7 +1422,56 @@ async function dispatchApi(request, response, url, pool) {
     if (method === "GET") return json(response, 200, { settings: await readStoreSettings(pool) });
     if (method === "PUT") return json(response, 200, { settings: await saveStoreSettings(pool, await readJson(request)) });
   }
-  if (method === "GET" && route === "/api/admin/profile") return json(response, 200, { profile: workspaceAccess(user).profile });
+  if (route === "/api/admin/profile") {
+    if (method === "GET") {
+      const profile = await loadAdminProfile(pool, user);
+      if (!profile) return fail(response, 404, "Profile not found.", "profile_not_found");
+      return json(response, 200, { profile, passwordPolicy: ADMIN_PASSWORD_POLICY });
+    }
+    if (method === "PATCH") {
+      const body = await readJson(request);
+      const name = text(body.name, 120, "Full name");
+      const phone = phoneNumber(body.phone, false);
+      await pool.execute("UPDATE public.users SET full_name=?,phone=?,updated_at=now() WHERE id=? AND account_type IN (?,?)", [name, phone || null, user.id, "owner", "seller"]);
+      await activity(pool, user.id, "account.profile_updated", "Profile details updated");
+      const profile = await loadAdminProfile(pool, user);
+      if (!profile) return fail(response, 404, "Profile not found.", "profile_not_found");
+      return json(response, 200, { ok: true, profile });
+    }
+  }
+  if (route === "/api/admin/profile/photo") {
+    if (method === "GET") {
+      const [photos] = await pool.execute("SELECT mime,data FROM public.admin_profile_photos WHERE user_id=? LIMIT 1", [user.id]);
+      if (!photos.length) return fail(response, 404, "Profile photo not found.", "profile_photo_not_found");
+      response.writeHead(200, { "Content-Type": photos[0].mime, "Content-Length": photos[0].data.length, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox" });
+      response.end(photos[0].data);
+      return true;
+    }
+    if (method === "PUT") {
+      const buffer = await readBuffer(request, MAX_ADMIN_PROFILE_PHOTO_BYTES);
+      const mime = imageKind(buffer);
+      if (!mime) return fail(response, 400, "Upload a JPG, PNG or WebP image.", "invalid_image");
+      await pool.execute("INSERT INTO public.admin_profile_photos (user_id,mime,data,size) VALUES (?,?,?,?) ON CONFLICT (user_id) DO UPDATE SET mime=EXCLUDED.mime,data=EXCLUDED.data,size=EXCLUDED.size,updated_at=now()", [user.id, mime, buffer, buffer.length]);
+      return json(response, 200, { ok: true, path: "/api/admin/profile/photo" });
+    }
+  }
+  if (method === "POST" && route === "/api/admin/profile/password") {
+    const body = await readJson(request);
+    if (typeof body.newPassword !== "string" || body.newPassword !== body.confirmPassword) return fail(response, 400, "The new password and confirmation do not match.", "password_mismatch");
+    const newPass = password(body.newPassword);
+    if ((ADMIN_PASSWORD_POLICY.requiresLetter && !/[A-Za-z]/.test(newPass)) || (ADMIN_PASSWORD_POLICY.requiresNumber && !/\d/.test(newPass))) {
+      return fail(response, 400, "Use at least " + ADMIN_PASSWORD_POLICY.minLength + " characters with at least one letter and one number.", "weak_password");
+    }
+    const [rows] = await pool.execute("SELECT password_hash FROM public.users WHERE id=? AND account_type IN (?,?) LIMIT 1", [user.id, "owner", "seller"]);
+    if (!rows.length) return fail(response, 404, "Profile not found.", "profile_not_found");
+    if (!await bcrypt.compare(typeof body.currentPassword === "string" ? body.currentPassword : "", rows[0].password_hash)) return fail(response, 401, "Current password is incorrect.", "invalid_password");
+    const hash = await bcrypt.hash(newPass, 12);
+    await pool.execute("UPDATE public.users SET password_hash=? WHERE id=? AND account_type IN (?,?)", [hash, user.id, "owner", "seller"]);
+    await pool.execute("DELETE FROM public.sessions WHERE user_id=?", [user.id]);
+    await activity(pool, user.id, "account.password_changed", "Password changed");
+    clearCookie(response, request, SESSION_COOKIE, true);
+    return json(response, 200, { ok: true, redirect: "/sign-in" });
+  }
   if (method === "POST" && route === "/api/uploads/product-image") {
     const buffer = await readBuffer(request, 2 * 1024 * 1024);
     const mime = imageKind(buffer);

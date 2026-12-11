@@ -106,6 +106,25 @@
     } catch (error) { status.className = "image-drop-status error"; status.textContent = error.message || "Upload failed."; }
     finally { if (submit) submit.disabled = false; }
   }
+  async function uploadProfilePhoto(file) {
+    const status = root.querySelector("[data-profile-photo-status]");
+    const form = root.querySelector('#profile form[data-workspace-form="profile-update"]');
+    const submit = form?.querySelector("[type=submit]");
+    if (status) { status.className = "image-drop-status"; status.textContent = "Uploading…"; }
+    if (submit) submit.disabled = true;
+    try {
+      const blob = await shrinkImage(file);
+      const result = await api.request("/api/admin/profile/photo", { method: "PUT", headers: { "Content-Type": blob.type }, body: blob });
+      const preview = root.querySelector("[data-profile-photo-preview]");
+      const placeholder = root.querySelector("[data-profile-photo-placeholder]");
+      if (preview) { preview.src = result.path; preview.hidden = false; }
+      if (placeholder) placeholder.hidden = true;
+      if (status) status.textContent = "Profile photo saved.";
+      if (dashboardData?.access?.profile) dashboardData.access.profile.photoUrl = result.path;
+    } catch (error) {
+      if (status) { status.className = "image-drop-status error"; status.textContent = error.message || "Photo upload failed."; }
+    } finally { if (submit) submit.disabled = false; }
+  }
   document.addEventListener("dragover", (event) => { const zone = event.target.closest?.("[data-image-zone]"); if (zone) { event.preventDefault(); zone.classList.add("over"); } });
   document.addEventListener("dragleave", (event) => { event.target.closest?.("[data-image-zone]")?.classList.remove("over"); });
   document.addEventListener("drop", (event) => {
@@ -114,7 +133,13 @@
     const file = event.dataTransfer?.files?.[0]; if (file) uploadProductImage(zone, file);
   });
   document.addEventListener("change", (event) => {
-    const input = event.target; if (!input.matches?.("[data-image-file]")) return;
+    const input = event.target;
+    if (input.matches?.("[data-profile-photo-file]")) {
+      const file = input.files?.[0]; if (file) uploadProfilePhoto(file);
+      input.value = "";
+      return;
+    }
+    if (!input.matches?.("[data-image-file]")) return;
     const file = input.files?.[0]; if (file) uploadProductImage(input.closest("[data-image-zone]"), file);
     input.value = "";
   });
@@ -206,8 +231,8 @@
     updateProductStockTotal();
   }
   function openPasswordForm() {
-    const fields = `${formField("currentPassword", "CURRENT PASSWORD", { type: "password", autocomplete: "current-password", maxlength: 72 })}${formField("newPassword", "NEW PASSWORD (AT LEAST 8 CHARACTERS)", { type: "password", autocomplete: "new-password", minlength: 8, maxlength: 72 })}${formField("confirmPassword", "CONFIRM NEW PASSWORD", { type: "password", autocomplete: "new-password", minlength: 8, maxlength: 72 })}`;
-    openWorkspaceForm(root.dataset.activeWorkspacePanel || "overview", "password", "CHANGE PASSWORD", "After saving, you will be signed out and can sign in with the new password.", fields, "UPDATE PASSWORD");
+    selectWorkspacePanel("profile", true);
+    root.querySelector('#profile [name="currentPassword"]')?.focus({ preventScroll: true });
   }
   function openInviteForm() {
     const fields = `${formField("name", "FULL NAME", { maxlength: 120, autocomplete: "name" })}${formField("email", "EMAIL", { type: "email", maxlength: 254, autocomplete: "email", placeholder: "staff@example.com" })}${formField("phone", "PHONE NUMBER", { type: "tel", maxlength: 16, autocomplete: "tel", placeholder: "09XXXXXXXXX" })}`;
@@ -1229,10 +1254,39 @@
       </form></div>
     </section>`;
   }
-  function profilePanel(profile) {
-    return `<section class="dashboard-panel table-panel module-panel" id="profile"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">MY ACCOUNT</div><h2>MY PROFILE</h2></div><button class="panel-link" type="button" data-action="change-password">PASSWORD ↗</button></div><div class="table-scroll"><table><tbody><tr><th>NAME</th><td>${esc(profile.name)}</td></tr><tr><th>EMAIL</th><td>${esc(profile.email)}</td></tr><tr><th>ROLE</th><td>${esc(profile.role)}</td></tr></tbody></table></div></section>`;
+  function profilePanel(profile, passwordPolicy) {
+    const initials = String(profile.name || "").trim().split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase() || "U";
+    const photoPath = profile.photoUrl || "";
+    const passwordLength = passwordPolicy.minLength;
+    return `<div class="dashboard-grid dashboard-grid-secondary module-panel" id="profile">
+      <section class="dashboard-panel table-panel">
+        <div class="panel-heading panel-heading-table"><div><div class="eyebrow">MY ACCOUNT</div><h2>PERSONAL DETAILS</h2></div><span class="status-pill status-done">${esc(profile.role)}</span></div>
+        <form data-workspace-form="profile-update">
+          <div class="workspace-form-grid">
+            <label class="workspace-form-field"><span>PHOTO</span><input type="file" name="profilePhoto" data-profile-photo-file /><small>Select a photo for this account.</small></label>
+            <div class="workspace-form-field"><span>PHOTO PREVIEW</span><div class="seller-cell"><img class="workspace-avatar" ${photoPath ? `src="${esc(photoPath)}"` : ""} alt="Profile photo" data-profile-photo-preview ${photoPath ? "" : "hidden"} /><span class="workspace-avatar" data-profile-photo-placeholder ${photoPath ? "hidden" : ""}>${esc(initials)}</span></div><small class="image-drop-status" data-profile-photo-status role="status"></small></div>
+            ${formField("name", "FULL NAME", { value: profile.name || "", autocomplete: "name" })}
+            <label class="workspace-form-field"><span>EMAIL</span><input type="email" value="${esc(profile.email)}" readonly aria-readonly="true" /><small>contact admin to change</small></label>
+            ${formField("phone", "PHONE", { type: "tel", value: profile.phone || "", autocomplete: "tel", required: false })}
+            <div class="workspace-form-field"><span>ROLE</span><span class="status-pill status-done">${esc(profile.role)}</span></div>
+          </div>
+          <div class="workspace-form-actions"><button class="workspace-primary" type="submit">SAVE PROFILE <span>↗</span></button></div>
+        </form>
+      </section>
+      <section class="dashboard-panel table-panel">
+        <div class="panel-heading panel-heading-table"><div><div class="eyebrow">MY ACCOUNT</div><h2>CHANGE PASSWORD</h2></div></div>
+        <form data-workspace-form="password">
+          <div class="workspace-form-grid">
+            ${formField("currentPassword", "CURRENT PASSWORD", { type: "password", autocomplete: "current-password" })}
+            ${formField("newPassword", "NEW PASSWORD (AT LEAST " + passwordLength + " CHARACTERS)", { type: "password", autocomplete: "new-password", minlength: passwordLength })}
+            ${formField("confirmPassword", "CONFIRM NEW PASSWORD", { type: "password", autocomplete: "new-password", minlength: passwordLength })}
+          </div>
+          <p class="panel-footnote">Use at least ${passwordLength} characters, including at least one letter and one number.</p>
+          <div class="workspace-form-actions"><button class="workspace-primary" type="submit">UPDATE PASSWORD <span>↗</span></button></div>
+        </form>
+      </section>
+    </div>`;
   }
-
 function dashboardSalesChart(values, periodLabel) {
     const rows = values || [];
     const max = Math.max(1, ...rows.map(item => Number(item.revenue) || 0));
@@ -1399,7 +1453,7 @@ function dashboardSalesChart(values, periodLabel) {
       <div class="table-scroll"><table><thead><tr><th>ORDER ID</th><th>CUSTOMER</th><th>DATE</th><th>COURIER</th><th>TRACKING NUMBER</th><th>PAYMENT</th><th>STATUS</th><th>TOTAL</th><th>ACTIONS</th></tr></thead><tbody>${orderRows(data.orders)}</tbody></table></div>
       <div class="panel-footnote">ORDERS AND INVENTORY UPDATE LIVE</div></section>
       ${productCatalogPanel(data)}${inventoryPanel(data)}
-      ${isOwner ? `${customersPanel(data.customerDirectory || [], data.customerFilterOptions || {})}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile)}
+      ${isOwner ? `${customersPanel(data.customerDirectory || [], data.customerFilterOptions || {})}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile, data.access.passwordPolicy)}
       <footer class="workspace-footer"><span>JACOH / OPERATIONS</span><span>LIVE DATABASE · ${esc(data.user.accountType.toUpperCase())} ACCOUNT</span><a href="/">BACK TO SHOP ↑</a></footer></main></div></div>`;
   }
 
@@ -1693,9 +1747,19 @@ function dashboardSalesChart(values, periodLabel) {
         await refreshDashboard("Product saved.", "products");
         return;
       }
+      if (form.dataset.workspaceForm === "profile-update") {
+        await api.request("/api/admin/profile", { method: "PATCH", body: JSON.stringify({ name: values.name, phone: values.phone }) });
+        await refreshDashboard("Profile saved.", "profile");
+        return;
+      }
       if (form.dataset.workspaceForm === "password") {
+        const policy = dashboardData?.access?.passwordPolicy;
         if (values.newPassword !== values.confirmPassword) { notify("Those passwords do not match.", "workspace-message"); form.elements.confirmPassword.focus(); return; }
-        await api.request("/api/auth/password", { method: "POST", body: JSON.stringify({ currentPassword: values.currentPassword, newPassword: values.newPassword }) });
+        if (policy && ((policy.requiresLetter && !/[A-Za-z]/.test(values.newPassword)) || (policy.requiresNumber && !/\d/.test(values.newPassword))) ) {
+          notify("Use at least " + policy.minLength + " characters with at least one letter and one number.", "workspace-message");
+          form.elements.newPassword.focus(); return;
+        }
+        await api.request("/api/admin/profile/password", { method: "POST", body: JSON.stringify({ currentPassword: values.currentPassword, newPassword: values.newPassword, confirmPassword: values.confirmPassword }) });
         window.location.assign("/sign-in"); return;
       }
       if (form.dataset.workspaceForm === "invite") {

@@ -3,6 +3,7 @@ const roleOf = value => {
   const stored = typeof value === "string" ? value : value?.account_type;
   return stored === "owner" ? "owner" : (stored === "seller" || stored === "staff") ? "staff" : null;
 };
+const ADMIN_PASSWORD_POLICY = Object.freeze({ minLength: 8, requiresLetter: true, requiresNumber: true });
 const definitions = [
   { id: "overview", label: "Dashboard", mark: "▥", roles: ["owner", "staff"] },
   { id: "products", label: "Product", mark: "⬡", roles: ["owner", "staff"] },
@@ -30,7 +31,7 @@ function workspaceAccess(user) {
     role, label: role === "owner" ? "Owner" : "Staff", home: role === "owner" ? "/owner" : "/staff",
     menu, panels: [...menu.map(item => item.id), "profile"], aliases,
     actions: [...commonActions, ...(role === "owner" ? ownerActions : [])],
-    forms: role === "owner" ? ["password", "stock", "stock-order", "supplier", "product-create", "product-edit", "invite", "portal-user-edit", "inquiry-reply", "inquiry-create", "customer-suspension", "walk-in-customer", "walk-in-sale", "order-delivery"] : ["password", "walk-in-sale", "order-delivery"],
+    forms: role === "owner" ? ["password", "profile-update", "stock", "stock-order", "supplier", "product-create", "product-edit", "invite", "portal-user-edit", "inquiry-reply", "inquiry-create", "customer-suspension", "walk-in-customer", "walk-in-sale", "order-delivery"] : ["password", "profile-update", "walk-in-sale", "order-delivery"],
     canManageProducts: role === "owner",
     profile: { name: user.full_name, email: user.email, role: role === "owner" ? "Owner" : "Staff" }
   };
@@ -42,8 +43,10 @@ function canCallAdminApi(user, method, route) {
   const role = roleOf(user);
   if (role === "owner") return true;
   if (role !== "staff") return false;
-  if (method === "GET" && ["/api/dashboard", "/api/orders", "/api/admin/access", "/api/admin/profile", "/api/admin/search"].includes(route)) return true;
-  if (method === "POST" && route === "/api/walk-in-sales") return true;
+  if (method === "GET" && ["/api/dashboard", "/api/orders", "/api/admin/access", "/api/admin/profile", "/api/admin/profile/photo", "/api/admin/search"].includes(route)) return true;
+  if (method === "POST" && ["/api/walk-in-sales", "/api/admin/profile/password"].includes(route)) return true;
+  if (method === "PATCH" && route === "/api/admin/profile") return true;
+  if (method === "PUT" && route === "/api/admin/profile/photo") return true;
   return method === "PATCH" && /^\/api\/orders\/[A-Z0-9-]+\/status$/i.test(route);
 }
-module.exports = { roleOf, workspaceAccess, canOpenPanel, canCallAdminApi, panelId };
+module.exports = { roleOf, workspaceAccess, canOpenPanel, canCallAdminApi, panelId, ADMIN_PASSWORD_POLICY };
