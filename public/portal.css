@@ -119,6 +119,7 @@ body.portal-active > :not(#portal-root) { display: none !important; }
 .panel-heading .eyebrow { font-size: 7px; }
 .panel-heading h2 { margin: 5px 0 0; font-family: var(--display); font-size: 25px; font-weight: 700; letter-spacing: .01em; line-height: .95; }
 .period-button { border: 1px solid #d3d2ca; padding: 7px 8px; color: #565950; background: transparent; cursor: pointer; font-size: 7px; font-weight: 700; letter-spacing: .08em; }
+.period-button.active { border-color: #d7d9c7; color: #45492a; background: #eaecd9; }
 .period-button span { margin-left: 6px; }
 .sales-total { display: flex; align-items: center; gap: 10px; margin: 15px 0 2px; }
 .sales-total strong { font-family: var(--display); font-size: 29px; font-weight: 700; }
