@@ -1,6 +1,23 @@
 (() => {
   const root = document.getElementById("portal-root");
   const titles = { "/sign-in": "Account access — JACOH Apparel", "/sign-up": "Create account — JACOH Apparel", "/forgot-password": "Reset customer password — JACOH Apparel", "/reset-password": "Choose a new password — JACOH Apparel", "/seller": "Staff Portal — JACOH Apparel", "/staff": "Staff Portal — JACOH Apparel", "/owner": "Admin Portal — JACOH Apparel" };
+  // Label every dynamically rendered table so narrow panels can stack fields accessibly.
+  // Attribute updates do not retrigger this child-list observer.
+  function fitWorkspaceTables() {
+    root.querySelectorAll(".workspace-content .table-scroll:not(.olap-table-scroll) table").forEach((table) => {
+      if (table.closest("#analytics")) return;
+      table.classList.add("portal-fit-table");
+      const headers = Array.from(table.tHead?.rows[0]?.cells || [], (cell) => cell.textContent.trim());
+      Array.from(table.tBodies).forEach((body) => Array.from(body.rows).forEach((row) => {
+        let column = 0;
+        Array.from(row.cells).forEach((cell) => {
+          if (!cell.hasAttribute("data-label") && cell.colSpan === 1) cell.dataset.label = headers[column] || "";
+          column += cell.colSpan;
+        });
+      }));
+    });
+  }
+  if (root) new MutationObserver(fitWorkspaceTables).observe(root, { childList: true, subtree: true });
   const api = window.JacohAPI;
   let dashboardData = null;
   let activityData = null;
@@ -19,6 +36,8 @@
   } catch { /* Keep the server default when local storage is unavailable. */ }
   let dashboardSequence = 0;
   let dashboardRequests = 0;
+  let dashboardChangeCheckInFlight = false;
+  let dashboardPeriodSequence = 0;
   let workspaceNavigationSequence = 0;
   let olapSequence = 0;
   let dashboardPeriod = "today";
@@ -322,7 +341,7 @@
     if (!rows.length) return '<p class="empty-table">No sales rows for this selection.</p>';
     const maximum = Math.max(1, ...rows.map(row => Number(row.revenue) || 0));
     return '<div class="sales-chart" role="img" aria-label="' + esc("Sales revenue by " + breakdownLabel) +
-      '" style="grid-template-columns:repeat(' + rows.length + ',minmax(20px,1fr))">' +
+      '" style="grid-template-columns:repeat(' + rows.length + ',minmax(0,1fr));column-gap:' + Math.min(10, 100 / rows.length) + 'px">' +
       rows.map(row => '<div class="chart-column" title="' + esc(row.label + " · " + money(row.revenue)) +
         '"><span style="height:' + Math.max(2, (Number(row.revenue) || 0) / maximum * 100) +
         '%"></span><small>' + esc(String(row.label)) + '</small></div>').join("") + '</div>';
@@ -665,7 +684,7 @@
         <td>${esc(order.paymentLabel)}</td>
         <td><span class="status-pill status-${esc(order.status)}">${esc(order.adminStatusLabel)}</span></td>
         <td><strong>${money(order.total)}</strong></td>
-        <td>${actions || "—"}</td>
+        <td>${actions ? `<details class="order-action-menu"><summary aria-label="Actions for order ${esc(order.id)}">ACTIONS</summary><div class="order-action-options">${actions}</div></details>` : "—"}</td>
       </tr>`;
     }).join("");
   }
@@ -1406,10 +1425,10 @@ function dashboardSalesChart(values, periodLabel) {
       return '<div class="stock-alert"><span class="alert-number">' + String(index + 1).padStart(2, "0") + '</span><div><strong>' + esc(item.label) + '</strong><small>' + esc(value) + ' · ' + esc(item.detail) + '</small></div><a class="panel-link" href="#' + esc(item.panel) + '" data-workspace-nav="' + esc(item.panel) + '" aria-label="Open ' + esc(item.label) + '">↗</a></div>';
     }).join("") || '<p class="empty-table">No work items need attention.</p>';
     const waitingRows = (owner.onlineOrdersWaiting || []).map(order =>
-      '<a class="stock-alert" href="#orders" data-workspace-nav="orders"><span class="alert-number">↗</span><div><strong>' + esc(order.id) + ' · ' + esc(order.customerName) + '</strong><small>' + esc(order.statusLabel) + ' · ' + esc(dateTime(order.createdAt)) + '</small></div><span class="status-pill status-' + esc(order.status) + '">' + esc(order.statusLabel) + '</span></a>'
+      '<a class="stock-alert waiting-order-row" href="#orders" data-workspace-nav="orders"><span class="alert-number">↗</span><div><strong>' + esc(order.id) + ' · ' + esc(order.customerName) + '</strong><small>' + esc(dateTime(order.createdAt)) + '</small></div><span class="status-pill status-' + esc(order.status) + '">' + esc(order.statusLabel) + '</span></a>'
     ).join("") || '<p class="empty-table">No online orders are waiting for action.</p>';
     const lowRows = (owner.lowStockWatch || []).map(item =>
-      '<a class="stock-alert" href="#inventory" data-workspace-nav="inventory"><span class="alert-number">!</span><div><strong>' + esc(item.productName) + ' · ' + esc(item.color) + ' / ' + esc(item.size) + '</strong><small>' + esc(item.sku) + ' · ' + Number(item.remaining) + ' remaining</small></div><span class="status-pill status-new">' + esc(item.status) + '</span></a>'
+      '<a class="stock-alert stock-watch-row" href="#inventory" data-workspace-nav="inventory"><span class="alert-number">!</span><div><strong>' + esc(item.productName) + ' · ' + esc(item.color) + ' / ' + esc(item.size) + '</strong><small>' + esc(item.sku) + ' · ' + Number(item.remaining) + ' remaining</small></div><span class="status-pill status-new">' + esc(item.status) + '</span></a>'
     ).join("") || '<p class="empty-table">All active variants are above the stock threshold.</p>';
     const topProducts = (owner.topProducts || []).map((item, index) =>
       '<div class="stock-alert"><span class="alert-number">' + String(index + 1).padStart(2, "0") + '</span><div><strong>' + esc(item.name) + '</strong><small>' + Number(item.unitsSold) + ' units sold</small></div></div>'
@@ -1511,8 +1530,8 @@ function dashboardSalesChart(values, periodLabel) {
     const lowStockRows = low.length ? low.slice(0,8).map((item) => `<div class="inventory-item"><img src="${esc(item.image)}" alt=""/><div><strong>${esc(item.name)}</strong><small>${esc(item.sku)} · ${item.stock} units left</small></div><span class="inventory-level"><i style="width:${Math.max(12,Math.min(100,item.stock*6))}%"></i></span></div>`).join("") : `<p class="empty-table">All active products are above the low-stock threshold.</p>`;
     const ownerModules = isOwner ? `${portalUsersPanel(data)}${activityPanel()}${analyticsPanel()}` : "";
     return `<div class="workspace-layout"><aside class="workspace-sidebar">${logo()}<div class="workspace-role-label">${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}<span class="preview-tag">LIVE</span></div><div class="workspace-nav-label">${isOwner?"ADMIN TOOLS":"STAFF TOOLS"}</div><nav class="workspace-nav" aria-label="${isOwner?"Admin":"Staff"} navigation">${navLinks}</nav><div class="sidebar-spacer"></div><div class="workspace-help"><span>J</span><div><strong>${esc(data.user.name)}</strong><small>${esc(data.user.email)}</small></div><b>↗</b></div><button class="sidebar-store-link" type="button" data-action="logout">← SIGN OUT</button></aside>
-      <div class="workspace-main"><header class="workspace-topbar"><div class="workspace-crumb"><span>JACOH /</span> ${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}</div><div class="workspace-top-actions"><div class="table-tools"><input type="search" data-global-search placeholder="${isOwner?"Search products, orders, customers":"Search products and orders"}" aria-label="Global search" /></div><button class="workspace-account-link" type="button" data-action="toggle-notifications" aria-label="Stock notifications" aria-expanded="false" title="Low-stock and out-of-stock notifications">ALERTS ${hasUnreadAlerts(data) ? '<span class="sample-data-label" data-alert-unread-dot aria-label="Unread alerts"><i></i></span>' : ""}</button><span class="sample-data-label"><i></i> LIVE DATABASE CONNECTION</span><button class="workspace-account-link" type="button" data-action="change-password">PASSWORD</button><button class="workspace-avatar" type="button" data-action="profile" aria-label="My profile" title="My profile">${esc(data.user.name.split(/\s+/).map((x)=>x[0]).join("").slice(0,2).toUpperCase())}</button></div></header>
-      <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"STAFF"}</div><h1>${isOwner?"DASHBOARD":"TODAY'S WORK"}</h1><p>${isOwner?"Your store activity at a glance.":esc(data.user.name)+" · today's staff work."}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div class="transaction-sync-tools"><button class="panel-link" type="button" data-action="refresh-dashboard">REFRESH ↻</button><span data-sync-status role="status">Updated ${esc(dateTime(data.generatedAt))} · auto refresh every 15 seconds</span></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>${dashboardNotificationMarkup(data)}<section id="global-search-results" class="dashboard-panel quick-panel" hidden></section>${isOwner ? ownerDashboardMarkup(data) : staffDashboardMarkup(data)}
+      <div class="workspace-main"><header class="workspace-topbar"><div class="workspace-crumb"><span>JACOH /</span> ${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}</div><div class="workspace-top-actions"><button class="workspace-account-link" type="button" data-action="toggle-notifications" aria-label="Stock notifications" aria-expanded="false" title="Low-stock and out-of-stock notifications">ALERTS ${hasUnreadAlerts(data) ? '<span class="sample-data-label" data-alert-unread-dot aria-label="Unread alerts"><i></i></span>' : ""}</button><span class="sample-data-label"><i></i> LIVE DATABASE CONNECTION</span><button class="workspace-account-link" type="button" data-action="change-password">PASSWORD</button><button class="workspace-avatar" type="button" data-action="profile" aria-label="My profile" title="My profile">${esc(data.user.name.split(/\s+/).map((x)=>x[0]).join("").slice(0,2).toUpperCase())}</button></div></header>
+      <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"STAFF"}</div><h1>${isOwner?"DASHBOARD":"TODAY'S WORK"}</h1><p>${isOwner?"Your store activity at a glance.":esc(data.user.name)+" · today's staff work."}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div class="transaction-sync-tools"><span data-sync-status role="status">Updated ${esc(dateTime(data.generatedAt))}</span></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>${dashboardNotificationMarkup(data)}<section id="global-search-results" class="dashboard-panel quick-panel" hidden></section>${isOwner ? ownerDashboardMarkup(data) : staffDashboardMarkup(data)}
       ${isOwner ? `<div class="dashboard-grid dashboard-grid-main" id="reports">${reportsPanelMarkup(ownerReportData)}</div>` : ""}
       ${salesPanel(data)}
       <section class="dashboard-panel table-panel" id="orders">
@@ -1647,8 +1666,11 @@ function dashboardSalesChart(values, periodLabel) {
     const openForm = root.querySelector("#workspace-form-slot");
     if (background && (document.hidden || dashboardRequests || root.dataset.activeWorkspacePanel === "store-settings" || (openForm && !openForm.hidden) || root.querySelector("input:focus,select:focus,textarea:focus"))) return;
     const version = ++dashboardSequence;
+    ++dashboardPeriodSequence;
     const navigationVersion = workspaceNavigationSequence;
     dashboardRequests++;
+    const syncStatus = root.querySelector("[data-sync-status]");
+    if (!background && syncStatus) syncStatus.textContent = "Updating workspace…";
     try {
       const data = await api.request(dashboardPath());
       if (version !== dashboardSequence) return;
@@ -1737,9 +1759,59 @@ function dashboardSalesChart(values, periodLabel) {
       if (version !== dashboardSequence) return;
       if (error.status === 401) { window.location.replace("/sign-in"); return; }
       const sync = root.querySelector("[data-sync-status]");
-      if (sync) sync.textContent = "Refresh failed. Retrying automatically.";
+      if (sync) sync.textContent = "Automatic update failed. Retrying.";
       if (!background) throw error;
     } finally { dashboardRequests--; }
+  }
+
+  async function refreshOwnerDashboardPeriod(period) {
+    if (dashboardData?.access.role !== "owner" || !(dashboardData.dashboardPeriodOptions || []).some(option => option.value === period)) return;
+    const sequence = ++dashboardPeriodSequence;
+    const previousPeriod = dashboardPeriod;
+    dashboardPeriod = period;
+    const updateSelection = (value) => root.querySelectorAll("[data-dashboard-period]").forEach((button) => {
+      const active = button.dataset.dashboardPeriod === value;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+    updateSelection(period);
+    const status = root.querySelector("[data-sync-status]");
+    if (status) status.textContent = "Updating dashboard…";
+    dashboardRequests++;
+    try {
+      const result = await api.request("/api/dashboard/period?period=" + encodeURIComponent(period));
+      if (sequence !== dashboardPeriodSequence || dashboardPeriod !== period) return;
+      dashboardData.ownerDashboard = { ...(dashboardData.ownerDashboard || {}), ...result.ownerDashboard };
+      dashboardData.generatedAt = result.generatedAt || dashboardData.generatedAt;
+      const panel = root.querySelector("#owner-dashboard");
+      if (panel) panel.outerHTML = ownerDashboardMarkup(dashboardData);
+      const updatedStatus = root.querySelector("[data-sync-status]");
+      if (updatedStatus) updatedStatus.textContent = "Updated " + dateTime(dashboardData.generatedAt);
+    } catch (error) {
+      if (sequence === dashboardPeriodSequence) {
+        dashboardPeriod = previousPeriod;
+        updateSelection(previousPeriod);
+        const sync = root.querySelector("[data-sync-status]");
+        if (sync) sync.textContent = "Dashboard update failed. Retrying automatically.";
+        notify(error.message, "workspace-message");
+      }
+    } finally { dashboardRequests--; }
+  }
+
+  async function checkDashboardChanges() {
+    const openForm = root.querySelector("#workspace-form-slot");
+    if (!dashboardData || dashboardChangeCheckInFlight || document.hidden || dashboardRequests ||
+      root.dataset.activeWorkspacePanel === "store-settings" || (openForm && !openForm.hidden) ||
+      root.querySelector("input:focus,select:focus,textarea:focus")) return;
+    dashboardChangeCheckInFlight = true;
+    try {
+      const result = await api.request("/api/dashboard/changes");
+      if (dashboardData && result.version !== dashboardData.syncVersion) {
+        await refreshDashboard(null, null, { background: true });
+      }
+    } catch (error) {
+      if (error.status === 401) window.location.replace("/sign-in");
+    } finally { dashboardChangeCheckInFlight = false; }
   }
 
   root.addEventListener("submit", async (event) => {
@@ -1893,6 +1965,13 @@ function dashboardSalesChart(values, periodLabel) {
     finally { if (submit?.isConnected) submit.disabled = false; }
   });
 
+  root.addEventListener("click", (event) => {
+    const menu = event.target.closest(".order-action-menu");
+    if (event.target.closest(".order-action-options [data-action]")) menu?.removeAttribute("open");
+    root.querySelectorAll(".order-action-menu[open]").forEach((other) => {
+      if (other !== menu) other.removeAttribute("open");
+    });
+  });
   root.addEventListener("click", async (event) => {
     const activityPage = event.target.closest("[data-activity-page]");
     if (activityPage) {
@@ -1915,24 +1994,8 @@ function dashboardSalesChart(values, periodLabel) {
     const periodButton = event.target.closest("[data-dashboard-period]");
     if (periodButton) {
       if (dashboardData?.access.role !== "owner") return;
-      const previousPeriod = dashboardPeriod;
       const selectedPeriod = periodButton.dataset.dashboardPeriod || "today";
-      dashboardPeriod = selectedPeriod;
-      const updatePeriodSelection = (value) => root.querySelectorAll("[data-dashboard-period]").forEach((button) => {
-        const active = button.dataset.dashboardPeriod === value;
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-pressed", String(active));
-      });
-      updatePeriodSelection(selectedPeriod);
-      try {
-        await refreshDashboard(null, "overview");
-      } catch (error) {
-        if (dashboardPeriod === selectedPeriod) {
-          dashboardPeriod = previousPeriod;
-          updatePeriodSelection(previousPeriod);
-          notify(error.message, "workspace-message");
-        }
-      }
+      await refreshOwnerDashboardPeriod(selectedPeriod);
       return;
     }
     const button = event.target.closest("[data-action]"); if (!button) return;
@@ -2000,7 +2063,6 @@ function dashboardSalesChart(values, periodLabel) {
       }
       if (action === "profile") { selectWorkspacePanel("profile", true); return; }
       if (action === "logout") { await api.request("/api/auth/logout", { method: "POST", body: "{}" }); window.location.assign("/"); return; }
-      if (action === "refresh-dashboard") { await refreshDashboard("Transaction data refreshed."); return; }
       if (action === "jump-orders") { selectWorkspacePanel("orders", true); return; }
       if (action === "close-form") { closeWorkspaceForm(); return; }
       if (action === "add-walk-in-customer") { pendingWalkInSaleDraft = null; openWalkInCustomerForm(); return; }
@@ -2185,10 +2247,10 @@ function dashboardSalesChart(values, periodLabel) {
     if (saleForm) updateWalkInSaleTotals(saleForm);
     if (event.target.closest("#sales")) applyWalkInSaleFilters();
   });
-  setInterval(() => { void refreshDashboard(null, null, { background: true }); }, 15000);
-  window.addEventListener("focus", () => { void refreshDashboard(null, null, { background: true }); });
+  setInterval(() => { void checkDashboardChanges(); }, 5000);
+  window.addEventListener("focus", () => { void checkDashboardChanges(); });
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) void refreshDashboard(null, null, { background: true });
+    if (!document.hidden) void checkDashboardChanges();
   });
   window.addEventListener("hashchange", () => { if (dashboardData) selectWorkspacePanel(location.hash.slice(1) || "overview"); });
   window.addEventListener("popstate", route);

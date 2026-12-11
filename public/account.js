@@ -47,7 +47,7 @@
           : `<div class="acct-review-line"><button type="button" class="acct-rate" data-open-review="${esc(reviewKey)}">★ RATE THIS PRODUCT</button></div>`;
         if (ui.openReview === reviewKey) {
           const start = item.reviewRating || 0;
-          review += `<form class="acct-review-form" data-review-form="${esc(item.productId)}"><div class="acct-star-input" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) => `<button type="button" role="radio" aria-checked="${n === start}" data-star="${n}" class="${n <= start ? "on" : ""}" aria-label="${n} star${n > 1 ? "s" : ""}">★</button>`).join("")}</div><input type="hidden" name="rating" value="${start || ""}" />
+          review += `<form class="acct-review-form" data-review-form="${esc(item.productId)}" data-review-order="${esc(order.id)}"><div class="acct-star-input" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) => `<button type="button" role="radio" aria-checked="${n === start}" data-star="${n}" class="${n <= start ? "on" : ""}" aria-label="${n} star${n > 1 ? "s" : ""}">★</button>`).join("")}</div><input type="hidden" name="rating" value="${start || ""}" />
             <textarea name="comment" maxlength="1000" rows="3" placeholder="How was the fit and quality? (optional)">${esc(item.reviewComment || "")}</textarea>
             <div class="acct-form-actions"><button type="submit" class="acct-primary">SAVE REVIEW</button><button type="button" data-close-review>CANCEL</button></div></form>`;
         }
@@ -166,7 +166,7 @@
       if (form.hasAttribute("data-review-form")) {
         const rating = Number(form.elements.rating.value);
         if (!rating) { submit.disabled = false; notify("Tap the stars to choose a rating first.", "error"); return; }
-        await api.request(`/api/customer/reviews/${encodeURIComponent(form.dataset.reviewForm)}`, { method: "POST", body: JSON.stringify({ rating, comment: form.elements.comment.value }) });
+        await api.request(`/api/customer/reviews/${encodeURIComponent(form.dataset.reviewForm)}`, { method: "POST", body: JSON.stringify({ orderId: form.dataset.reviewOrder, rating, comment: form.elements.comment.value }) });
         ui.openReview = null; await loadOrders(); notify("Thanks! Your review is now shown on the product page.", "ok"); return;
       }
       if (form.hasAttribute("data-profile-form")) {
