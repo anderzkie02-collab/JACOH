@@ -1915,8 +1915,24 @@ function dashboardSalesChart(values, periodLabel) {
     const periodButton = event.target.closest("[data-dashboard-period]");
     if (periodButton) {
       if (dashboardData?.access.role !== "owner") return;
-      dashboardPeriod = periodButton.dataset.dashboardPeriod || "today";
-      await refreshDashboard(null, "overview");
+      const previousPeriod = dashboardPeriod;
+      const selectedPeriod = periodButton.dataset.dashboardPeriod || "today";
+      dashboardPeriod = selectedPeriod;
+      const updatePeriodSelection = (value) => root.querySelectorAll("[data-dashboard-period]").forEach((button) => {
+        const active = button.dataset.dashboardPeriod === value;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+      updatePeriodSelection(selectedPeriod);
+      try {
+        await refreshDashboard(null, "overview");
+      } catch (error) {
+        if (dashboardPeriod === selectedPeriod) {
+          dashboardPeriod = previousPeriod;
+          updatePeriodSelection(previousPeriod);
+          notify(error.message, "workspace-message");
+        }
+      }
       return;
     }
     const button = event.target.closest("[data-action]"); if (!button) return;
