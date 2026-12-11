@@ -1512,7 +1512,7 @@ function dashboardSalesChart(values, periodLabel) {
     const ownerModules = isOwner ? `${portalUsersPanel(data)}${activityPanel()}${analyticsPanel()}` : "";
     return `<div class="workspace-layout"><aside class="workspace-sidebar">${logo()}<div class="workspace-role-label">${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}<span class="preview-tag">LIVE</span></div><div class="workspace-nav-label">${isOwner?"ADMIN TOOLS":"STAFF TOOLS"}</div><nav class="workspace-nav" aria-label="${isOwner?"Admin":"Staff"} navigation">${navLinks}</nav><div class="sidebar-spacer"></div><div class="workspace-help"><span>J</span><div><strong>${esc(data.user.name)}</strong><small>${esc(data.user.email)}</small></div><b>↗</b></div><button class="sidebar-store-link" type="button" data-action="logout">← SIGN OUT</button></aside>
       <div class="workspace-main"><header class="workspace-topbar"><div class="workspace-crumb"><span>JACOH /</span> ${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}</div><div class="workspace-top-actions"><div class="table-tools"><input type="search" data-global-search placeholder="${isOwner?"Search products, orders, customers":"Search products and orders"}" aria-label="Global search" /></div><button class="workspace-account-link" type="button" data-action="toggle-notifications" aria-label="Stock notifications" aria-expanded="false" title="Low-stock and out-of-stock notifications">ALERTS ${hasUnreadAlerts(data) ? '<span class="sample-data-label" data-alert-unread-dot aria-label="Unread alerts"><i></i></span>' : ""}</button><span class="sample-data-label"><i></i> LIVE DATABASE CONNECTION</span><button class="workspace-account-link" type="button" data-action="change-password">PASSWORD</button><button class="workspace-avatar" type="button" data-action="profile" aria-label="My profile" title="My profile">${esc(data.user.name.split(/\s+/).map((x)=>x[0]).join("").slice(0,2).toUpperCase())}</button></div></header>
-      <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"STAFF"}</div><h1>${isOwner?"DASHBOARD":"TODAY'S WORK"}</h1><p>${isOwner?"Your store activity at a glance.":esc(data.user.name)+" · today's staff work."}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div class="transaction-sync-tools"><button class="panel-link" type="button" data-action="refresh-dashboard">REFRESH ↻</button><span data-sync-status role="status">Updated ${esc(dateTime(data.generatedAt))} · auto refresh every 15 seconds</span></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>${dashboardNotificationMarkup(data)}<section id="global-search-results" class="dashboard-panel quick-panel" hidden></section>${isOwner ? ownerDashboardMarkup(data) : staffDashboardMarkup(data)}
+      <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"STAFF"}</div><h1>${isOwner?"DASHBOARD":"TODAY'S WORK"}</h1><p>${isOwner?"Your store activity at a glance.":esc(data.user.name)+" · today's staff work."}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div class="transaction-sync-tools"><span data-sync-status role="status">Updated ${esc(dateTime(data.generatedAt))}</span></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>${dashboardNotificationMarkup(data)}<section id="global-search-results" class="dashboard-panel quick-panel" hidden></section>${isOwner ? ownerDashboardMarkup(data) : staffDashboardMarkup(data)}
       ${isOwner ? `<div class="dashboard-grid dashboard-grid-main" id="reports">${reportsPanelMarkup(ownerReportData)}</div>` : ""}
       ${salesPanel(data)}
       <section class="dashboard-panel table-panel" id="orders">
@@ -1649,6 +1649,8 @@ function dashboardSalesChart(values, periodLabel) {
     const version = ++dashboardSequence;
     const navigationVersion = workspaceNavigationSequence;
     dashboardRequests++;
+    const syncStatus = root.querySelector("[data-sync-status]");
+    if (!background && syncStatus) syncStatus.textContent = "Updating workspace…";
     try {
       const data = await api.request(dashboardPath());
       if (version !== dashboardSequence) return;
@@ -1737,7 +1739,7 @@ function dashboardSalesChart(values, periodLabel) {
       if (version !== dashboardSequence) return;
       if (error.status === 401) { window.location.replace("/sign-in"); return; }
       const sync = root.querySelector("[data-sync-status]");
-      if (sync) sync.textContent = "Refresh failed. Retrying automatically.";
+      if (sync) sync.textContent = "Automatic update failed. Retrying.";
       if (!background) throw error;
     } finally { dashboardRequests--; }
   }
@@ -2000,7 +2002,6 @@ function dashboardSalesChart(values, periodLabel) {
       }
       if (action === "profile") { selectWorkspacePanel("profile", true); return; }
       if (action === "logout") { await api.request("/api/auth/logout", { method: "POST", body: "{}" }); window.location.assign("/"); return; }
-      if (action === "refresh-dashboard") { await refreshDashboard("Transaction data refreshed."); return; }
       if (action === "jump-orders") { selectWorkspacePanel("orders", true); return; }
       if (action === "close-form") { closeWorkspaceForm(); return; }
       if (action === "add-walk-in-customer") { pendingWalkInSaleDraft = null; openWalkInCustomerForm(); return; }
