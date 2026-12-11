@@ -250,8 +250,7 @@
     const item = inquiryId ? dashboardData?.inquiries.find((row) => String(row.id) === String(inquiryId)) : null;
     if (inquiryId && !item) return notify("That inquiry could not be found.");
     if (item) {
-      const statuses = ["open", "processing", "resolved"].map((value) => ({ value, label: value.toUpperCase() }));
-      openWorkspaceForm("inquiries", "inquiry-reply", `REPLY TO ${item.name}`, "Save a response and choose the inquiry status. Email delivery is not configured.", `${textareaField("response", "RESPONSE", item.response || "", "Write a response to keep with this inquiry.", false)}${selectField("status", "STATUS", statuses, item.status)}`, "SAVE RESPONSE");
+      openWorkspaceForm("inquiries", "inquiry-reply", `REPLY TO ${item.name}`, "Saving a reply records who replied and when and marks this inquiry as Replied.", textareaField("response", "RESPONSE", item.response || "", "Write a response to keep with this inquiry.", true), "SAVE REPLY");
       root.querySelector("[data-workspace-form]").dataset.recordId = item.id;
       return;
     }
@@ -1180,9 +1179,29 @@
     const rows = movements.length ? movements.map((item) => `<tr><td>ST-${String(item.id).padStart(5,"0")}</td><td>${esc(item.productName)}<small>${esc(item.sku)}</small></td><td>${esc(item.movementType)}</td><td>${Number(item.quantityDelta) > 0 ? "+" : ""}${Number(item.quantityDelta)}</td><td>${date(item.createdAt)}</td></tr>`).join("") : `<tr><td class="empty-table" colspan="5">Stock receipts and sales will appear here.</td></tr>`;
     return `<section class="dashboard-panel table-panel module-panel" id="stock-records"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">INVENTORY / MOVEMENTS</div><h2>STOCK RECORDS</h2></div><button class="panel-link" type="button" data-action="restock-pick">RECEIVE STOCK ↗</button></div><div class="table-scroll"><table><thead><tr><th>REFERENCE</th><th>PIECE</th><th>MOVEMENT</th><th>QUANTITY</th><th>DATE</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">EVERY RECEIPT AND ORDER MOVEMENT IS RECORDED</div></section>`;
   }
-  function inquiryPanel(inquiries) {
-    const rows = inquiries.length ? inquiries.map((item) => `<tr><td>${esc(item.name)}<small>${esc(item.email)}</small></td><td>${esc(item.subject)}<small>${esc(item.message)}</small></td><td>${date(item.createdAt)}</td><td><span class="status-pill status-${esc(item.status)}">${esc(item.status.toUpperCase())}</span></td><td><button class="table-action" type="button" data-action="reply-inquiry" data-id="${item.id}">REPLY ↗</button></td></tr>`).join("") : `<tr><td class="empty-table" colspan="5">No customer inquiries yet.</td></tr>`;
-    return `<section class="dashboard-panel table-panel module-panel" id="inquiries"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">CUSTOMER CARE</div><h2>CUSTOMER FEEDBACK</h2></div><button class="panel-link" type="button" data-action="new-inquiry">NEW INQUIRY ↗</button></div><div class="table-scroll"><table><thead><tr><th>FROM</th><th>SUBJECT / MESSAGE</th><th>RECEIVED</th><th>STATUS</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">REPLIES ARE SAVED TO THE INQUIRY RECORD; EMAIL DELIVERY IS NOT CONFIGURED</div></section>`;
+
+  function inquiryPanel(inquiries, reviews, feedbackTabs, selectedTab = "inquiries") {
+    const activeTab = selectedTab === "reviews" ? "reviews" : "inquiries";
+    const tabButtons = (feedbackTabs || []).map((tab) => `<button type="button" role="tab" data-feedback-tab="${esc(tab.key)}" aria-selected="${tab.key === activeTab}" class="${tab.key === activeTab ? "active" : ""}">${esc(tab.label)} (${Number(tab.count) || 0})</button>`).join("");
+    const inquiryRows = inquiries.length ? inquiries.map((item) => {
+      const replyContent = item.response
+        ? `<small>REPLY: ${esc(item.response)}</small>` + (item.respondedAt ? `<small>REPLIED ${dateTime(item.respondedAt)}${item.respondentName ? " · BY " + esc(item.respondentName) : ""}</small>` : "")
+        : "";
+      return `<tr><td>${esc(item.name)}<small>${esc(item.email)}</small></td><td>${esc(item.productName || "General / unassigned")}</td><td><strong>${esc(item.subject)}</strong><small>${esc(item.message)}</small>${replyContent}</td><td>${date(item.createdAt)}</td><td><span class="status-pill status-${esc(item.status)}">${esc(item.statusLabel)}</span></td><td><button class="table-action" type="button" data-action="reply-inquiry" data-id="${item.id}">${item.response ? "EDIT REPLY ↗" : "REPLY ↗"}</button></td></tr>`;
+    }).join("") : `<tr><td class="empty-table" colspan="6">No customer inquiries yet.</td></tr>`;
+    const reviewRows = reviews.length ? reviews.map((item) => `<tr><td>${esc(item.customer)}<small>${esc(item.customerEmail)}</small></td><td>${esc(item.product)}</td><td>${Number(item.rating)}</td><td>${esc(item.comment || "—")}</td><td>${date(item.createdAt)}</td></tr>`).join("") : `<tr><td class="empty-table" colspan="5">No customer reviews yet.</td></tr>`;
+    return `<section class="dashboard-panel table-panel module-panel" id="inquiries">
+      <div class="panel-heading panel-heading-table"><div><div class="eyebrow">CUSTOMER CARE</div><h2>CUSTOMER FEEDBACK</h2></div><button class="panel-link" type="button" data-action="new-inquiry">NEW INQUIRY ↗</button></div>
+      <p class="panel-footnote">Questions and honest reviews deserve thoughtful replies.</p>
+      <div class="order-filters" role="tablist" aria-label="Customer Feedback">${tabButtons}</div>
+      <div data-feedback-section="inquiries" ${activeTab !== "inquiries" ? "hidden" : ""}>
+        <div class="table-scroll"><table><thead><tr><th>CUSTOMER</th><th>RELATED PRODUCT</th><th>SUBJECT / MESSAGE</th><th>DATE</th><th>STATUS</th><th></th></tr></thead><tbody>${inquiryRows}</tbody></table></div>
+        <div class="panel-footnote">REPLIES ARE SAVED TO THE INQUIRY RECORD; EMAIL DELIVERY IS NOT CONFIGURED</div>
+      </div>
+      <div data-feedback-section="reviews" ${activeTab !== "reviews" ? "hidden" : ""}>
+        <div class="table-scroll"><table><thead><tr><th>CUSTOMER</th><th>PRODUCT</th><th>RATING</th><th>COMMENT</th><th>DATE</th></tr></thead><tbody>${reviewRows}</tbody></table></div>
+      </div>
+    </section>`;
   }
   function analyticsPanel() {
     const to = new Date().toISOString().slice(0, 10);
@@ -1456,7 +1475,7 @@ function dashboardSalesChart(values, periodLabel) {
       <div class="table-scroll"><table><thead><tr><th>ORDER ID</th><th>CUSTOMER</th><th>DATE</th><th>COURIER</th><th>TRACKING NUMBER</th><th>PAYMENT</th><th>STATUS</th><th>TOTAL</th><th>ACTIONS</th></tr></thead><tbody>${orderRows(data.orders)}</tbody></table></div>
       <div class="panel-footnote">ORDERS AND INVENTORY UPDATE LIVE</div></section>
       ${productCatalogPanel(data)}${inventoryPanel(data)}
-      ${isOwner ? `${customersPanel(data.customerDirectory || [], data.customerFilterOptions || {})}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings, data.dailySalesSyncStatus) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile, data.access.passwordPolicy)}
+      ${isOwner ? `${customersPanel(data.customerDirectory || [], data.customerFilterOptions || {})}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries || [], data.reviews || [], data.feedbackTabs || [])}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings, data.dailySalesSyncStatus) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile, data.access.passwordPolicy)}
       <footer class="workspace-footer"><span>JACOH / OPERATIONS</span><span>LIVE DATABASE · ${esc(data.user.accountType.toUpperCase())} ACCOUNT</span><a href="/">BACK TO SHOP ↑</a></footer></main></div></div>`;
   }
 
@@ -1584,6 +1603,7 @@ function dashboardSalesChart(values, periodLabel) {
         inventoryTab: root.querySelector("[data-inventory-tab].active")?.dataset.inventoryTab || activeInventoryTab,
         inventoryFilters: Object.fromEntries(["inventorySearch","inventoryCategory","inventorySize","inventorySupplier","inventoryStatus","receiptSearch","receiptSupplier","receiptFrom","receiptTo","receiptSize"].map(name => [name, root.querySelector('#inventory [name="' + name + '"]')?.value || ""])),
         settingsTab: root.querySelector("[data-settings-tab].active")?.dataset.settingsTab || "profile",
+        feedbackTab: root.querySelector("[data-feedback-tab].active")?.dataset.feedbackTab || "inquiries",
         search: root.querySelector("[data-dashboard-search]")?.value || "",
         customerSearch: root.querySelector('#customers [name="customerSearch"]')?.value || "",
         customerStatus: root.querySelector('#customers [name="customerStatus"]')?.value || "",
@@ -1645,6 +1665,7 @@ function dashboardSalesChart(values, periodLabel) {
       else if (currentPanel === "stock-records") setInventoryTab("stock-received");
       applyInventoryFilters();
       root.querySelector('[data-settings-tab="' + state.settingsTab + '"]')?.click();
+      root.querySelector('[data-feedback-tab="' + state.feedbackTab + '"]')?.click();
       applyWorkspaceFilters();
       applyWalkInSaleFilters();
       if (state.globalSearch.trim().length >= 2) void searchAdminRecords(state.globalSearch);
@@ -1777,8 +1798,8 @@ function dashboardSalesChart(values, periodLabel) {
         return;
       }
       if (form.dataset.workspaceForm === "inquiry-reply") {
-        await api.request(`/api/inquiries/${encodeURIComponent(form.dataset.recordId)}`, { method: "PATCH", body: JSON.stringify({ response: values.response, status: values.status }) });
-        await refreshDashboard("Inquiry update saved.", "inquiries"); return;
+        await api.request(`/api/inquiries/${encodeURIComponent(form.dataset.recordId)}`, { method: "PATCH", body: JSON.stringify({ response: values.response }) });
+        await refreshDashboard("Inquiry reply saved.", "inquiries"); return;
       }
       if (form.dataset.workspaceForm === "inquiry-create") {
         await api.request("/api/inquiries", { method: "POST", body: JSON.stringify({ name: values.name, email: values.email, subject: values.subject, message: values.message, productId: values.productId || undefined }) });
@@ -1815,6 +1836,18 @@ function dashboardSalesChart(values, periodLabel) {
   });
 
   root.addEventListener("click", async (event) => {
+    const feedbackTab = event.target.closest("[data-feedback-tab]");
+    if (feedbackTab) {
+      if (dashboardData?.access.role !== "owner") { notify("Access denied", "workspace-message"); return; }
+      const selectedTab = feedbackTab.dataset.feedbackTab;
+      root.querySelectorAll("[data-feedback-tab]").forEach((tab) => {
+        const selected = tab.dataset.feedbackTab === selectedTab;
+        tab.classList.toggle("active", selected);
+        tab.setAttribute("aria-selected", String(selected));
+      });
+      root.querySelectorAll("[data-feedback-section]").forEach((section) => { section.hidden = section.dataset.feedbackSection !== selectedTab; });
+      return;
+    }
     const periodButton = event.target.closest("[data-dashboard-period]");
     if (periodButton) {
       if (dashboardData?.access.role !== "owner") return;

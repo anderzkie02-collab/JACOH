@@ -532,7 +532,31 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
     `SELECT m.id,m.product_id productId,p.name productName,p.sku,m.movement_type movementType,m.quantity_delta quantityDelta,m.reference_id referenceId,m.created_at createdAt
      FROM stock_movements m JOIN products p ON p.id=m.product_id ORDER BY m.created_at DESC LIMIT 100`
   ) : [[]];
-  const [inquiries] = privateAccess ? await pool.execute(`SELECT id,customer_name name,customer_email email,subject,message,status,response,created_at createdAt FROM inquiries WHERE 1=1${ownerAccess ? "" : " AND seller_id=?"} ORDER BY created_at DESC LIMIT 100`, ownerAccess ? [] : [user.id]) : [[]];
+  const ownerOnly = roleOf(user) === "owner";
+  const [inquiries] = ownerOnly ? await pool.execute(
+    "SELECT i.id,i.customer_name name,i.customer_email email,i.product_id productId,p.name productName," +
+    "i.subject,i.message,i.status,i.response,i.created_at createdAt,i.responded_at respondedAt," +
+    "i.responded_by respondedBy,reply_user.full_name respondentName " +
+    "FROM inquiries i LEFT JOIN products p ON p.id=i.product_id LEFT JOIN users reply_user ON reply_user.id=i.responded_by " +
+    "ORDER BY i.created_at DESC LIMIT 100"
+  ) : [[]];
+  const [reviews] = ownerOnly ? await pool.execute(
+    "SELECT r.id,r.rating,r.comment,r.created_at createdAt,u.full_name customer,u.email customerEmail,p.name product " +
+    "FROM product_reviews r JOIN users u ON u.id=r.user_id JOIN products p ON p.id=r.product_id " +
+    "ORDER BY r.created_at DESC LIMIT 100"
+  ) : [[]];
+  const [feedbackCountRows] = ownerOnly ? await pool.execute(
+    "SELECT (SELECT COUNT(*)::int FROM inquiries) inquiries,(SELECT COUNT(*)::int FROM product_reviews) reviews"
+  ) : [[{ inquiries: 0, reviews: 0 }]];
+  const feedbackCounts = { inquiries: Number(feedbackCountRows[0]?.inquiries || 0), reviews: Number(feedbackCountRows[0]?.reviews || 0) };
+  const feedbackTabs = ownerOnly ? [
+    { key: "inquiries", label: "Inquiries", count: feedbackCounts.inquiries },
+    { key: "reviews", label: "Reviews", count: feedbackCounts.reviews }
+  ] : [];
+  const feedbackInquiries = inquiries.map(item => ({
+    ...item,
+    statusLabel: item.status === "open" && !item.response ? "Open" : "Replied"
+  }));
   const [openInquiryRows] = privateAccess ? await pool.execute("SELECT COUNT(*)::int open_count FROM inquiries WHERE status='open'") : [[{ open_count: 0 }]];
   const [topProducts] = privateAccess ? await pool.execute(
     `SELECT i.product_id productId,i.item_name name,SUM(i.quantity) unitsOrdered FROM order_items i JOIN orders o ON o.id=i.order_id
@@ -625,7 +649,7 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
     customerDirectory: customerDirectoryResult.customers, customerFilterOptions: customerDirectoryResult.filterOptions,
     ...walkInSalesWorkspace,
     stockMovements: movements.map((row) => ({ ...row, id: Number(row.id), quantityDelta: Number(row.quantityDelta) })),
-    inquiries, topProducts: topProducts.map((row) => ({ ...row, unitsOrdered: Number(row.unitsOrdered) })),
+    inquiries: feedbackInquiries, reviews, feedbackCounts, feedbackTabs, topProducts: topProducts.map((row) => ({ ...row, unitsOrdered: Number(row.unitsOrdered) })),
     dailyRevenue: dailyRevenue.map((row) => ({ ...row, revenue: Number(row.revenue) })), staff, sellers, portalUsers: portalUsers || [], customerAccounts, activity: activityRows
   };
 }
@@ -1133,6 +1157,10 @@ async function dispatchApi(request, response, url, pool) {
     if (signedIn?.account_type === "customer" && signedIn.email !== address) return fail(response, 403, "Use the email address on your customer account.", "customer_email_mismatch");
     const name = signedIn?.account_type === "customer" ? signedIn.full_name : submittedName;
     const productId = body.productId ? text(body.productId, 64, "Product") : "";
+    if (productId) {
+      const [productRows] = await pool.execute("SELECT id FROM products WHERE id=? LIMIT 1", [productId]);
+      if (!productRows.length) return fail(response, 400, "Choose a valid related product.", "invalid_product");
+    }
     const assignee = await assignInquiryStaff(pool, productId, signedIn);
     let customerId = null;
     if (signedIn?.account_type === "customer" && signedIn.email === address) {
@@ -1142,7 +1170,7 @@ async function dispatchApi(request, response, url, pool) {
       const [customerRows] = await pool.execute("SELECT id FROM customers WHERE email=? LIMIT 1", [address]);
       customerId = customerRows[0]?.id || null;
     }
-    const [insert] = await pool.execute("INSERT INTO inquiries (customer_id,seller_id,customer_name,customer_email,subject,message) VALUES (?,?,?,?,?,?)", [customerId, assignee?.id || null, name, address, subject, message]);
+    const [insert] = await pool.execute("INSERT INTO inquiries (customer_id,seller_id,customer_name,customer_email,product_id,subject,message) VALUES (?,?,?,?,?,?,?)", [customerId, assignee?.id || null, name, address, productId || null, subject, message]);
     return json(response, 201, { ok: true, id: Number(insert.insertId), assignedStaffName: assignee?.name || "JACOH Support", message: "Your note is with the JACOH team." });
   }
   if (method === "POST" && route === "/api/orders") {
@@ -1738,9 +1766,19 @@ async function dispatchApi(request, response, url, pool) {
 
   const inquiryRoute = route.match(/^\/api\/inquiries\/(\d+)$/);
   if (method === "PATCH" && inquiryRoute) {
-    const body = await readJson(request); const status = text(body.status, 24, "Inquiry status"); const responseText = text(body.response || "", 4000, "Response", false);
-    if (!new Set(["open", "processing", "resolved"]).has(status)) return fail(response, 400, "Choose a valid inquiry status.", "invalid_status");
-    const [result] = await pool.execute(`UPDATE inquiries SET status=?,response=?,responded_by=? WHERE id=?${sharesStoreData(user) ? "" : " AND seller_id=?"}`, sharesStoreData(user) ? [status,responseText || null,user.id,inquiryRoute[1]] : [status,responseText || null,user.id,inquiryRoute[1],user.id]);
+    const body = await readJson(request);
+    const responseText = text(body.response || "", 4000, "Response", false);
+    const requestedStatus = body.status ? text(body.status, 24, "Inquiry status") : "";
+    if (requestedStatus && !new Set(["open", "processing", "resolved"]).has(requestedStatus)) return fail(response, 400, "Choose a valid inquiry status.", "invalid_status");
+    const status = responseText ? "resolved" : requestedStatus || "open";
+    const [result] = await pool.execute(
+      `UPDATE inquiries SET status=?,response=?,responded_by=CASE WHEN ?<>'' THEN ? ELSE responded_by END,
+       responded_at=CASE WHEN ?<>'' THEN now() ELSE responded_at END,updated_at=now()
+       WHERE id=?${sharesStoreData(user) ? "" : " AND seller_id=?"}`,
+      sharesStoreData(user)
+        ? [status,responseText || null,responseText,user.id,responseText,inquiryRoute[1]]
+        : [status,responseText || null,responseText,user.id,responseText,inquiryRoute[1],user.id]
+    );
     if (!result.affectedRows) return fail(response, 404, "Inquiry not found.", "inquiry_not_found");
     await activity(pool, user.id, "inquiry.updated", `Inquiry ${inquiryRoute[1]}: ${status}`);
     return json(response, 200, { ok: true });
