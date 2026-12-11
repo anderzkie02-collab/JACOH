@@ -15,6 +15,7 @@ function inventoryDataLayer() {
   return inventoryData;
 }
 const { readStoreSettings, saveStoreSettings } = require("../db/store-settings");
+const dailySalesSummaryData = require("../db/daily-sales-summary");
 const { roleOf, workspaceAccess, canCallAdminApi, ADMIN_PASSWORD_POLICY } = require("../db/admin-access");
 const { phoneNumber, deliveryAddress } = require("./customer-address");
 
@@ -281,7 +282,7 @@ const REPORT_BREAKDOWNS = [
   { value: "size", label: "Size" }, { value: "color", label: "Color" }
 ];
 const REPORT_GROUP_EXPRESSIONS = {
-  date: { key: "created_at::date::text", label: "to_char(created_at::date,'YYYY-MM-DD')", group: "created_at::date" },
+  date: { key: "(created_at AT TIME ZONE 'Asia/Manila')::date::text", label: "to_char((created_at AT TIME ZONE 'Asia/Manila')::date,'YYYY-MM-DD')", group: "(created_at AT TIME ZONE 'Asia/Manila')::date" },
   product: { key: "product_id", label: "product_name", group: "product_id,product_name" },
   category: { key: "category", label: "category", group: "category" },
   payment_method: { key: "payment_method", label: "payment_method", group: "payment_method" },
@@ -291,25 +292,7 @@ const REPORT_GROUP_EXPRESSIONS = {
   color: { key: "color", label: "color", group: "color" }
 };
 function completedSalesCteSql() {
-  return "WITH completed_sale_lines AS (" +
-    " SELECT 'online:'||o.id::text transaction_id,o.created_at,'Online'::text channel,o.payment_method," +
-    " COALESCE(NULLIF(o.courier_name,''),NULLIF(o.logistics_provider,''),'Not recorded') courier," +
-    " oi.product_id::text product_id,oi.item_name product_name,COALESCE(p.category,'Uncategorized') category," +
-    " COALESCE(NULLIF(oi.selected_size,''),'Not recorded') size,COALESCE(NULLIF(oi.selected_color,''),'Not recorded') color," +
-    " oi.quantity::bigint units_sold," +
-    " (CASE WHEN o.subtotal>0 THEN o.total::numeric*oi.unit_price::numeric*oi.quantity/o.subtotal ELSE oi.unit_price::numeric*oi.quantity END) revenue," +
-    " ((oi.unit_price-COALESCE(p.cost_price,0))::numeric*oi.quantity) gross_profit" +
-    " FROM orders o JOIN order_items oi ON oi.order_id=o.id LEFT JOIN products p ON p.id=oi.product_id" +
-    " WHERE o.status='completed'" +
-    " UNION ALL" +
-    " SELECT 'walkin:'||s.id::text transaction_id,s.created_at,'Walk-in'::text channel,s.payment_method,'Not applicable'::text courier," +
-    " i.product_id::text product_id,i.item_name product_name,COALESCE(p.category,'Uncategorized') category," +
-    " COALESCE(NULLIF(i.selected_size,''),'Not recorded') size,COALESCE(NULLIF(i.selected_color,''),'Not recorded') color," +
-    " i.quantity::bigint units_sold," +
-    " (i.line_total::numeric-CASE WHEN s.subtotal>0 THEN s.discount::numeric*i.line_total/s.subtotal ELSE 0 END) revenue," +
-    " ((i.line_total::numeric-CASE WHEN s.subtotal>0 THEN s.discount::numeric*i.line_total/s.subtotal ELSE 0 END)-i.cost_price::numeric*i.quantity) gross_profit" +
-    " FROM walk_in_sales s JOIN walk_in_sale_items i ON i.sale_id=s.id JOIN products p ON p.id=i.product_id" +
-    "), completed_sales AS (" +
+  return "WITH completed_sale_lines AS (SELECT * FROM public.jacoh_completed_sale_lines), completed_sales AS (" +
     " SELECT transaction_id,created_at,channel,payment_method,courier,COALESCE(SUM(revenue),0)::numeric revenue," +
     " COALESCE(SUM(gross_profit),0)::numeric gross_profit,COALESCE(SUM(units_sold),0)::bigint units_sold" +
     " FROM completed_sale_lines GROUP BY transaction_id,created_at,channel,payment_method,courier)";
@@ -328,14 +311,14 @@ function reportDateInput(value, fallback, label) {
   return result;
 }
 async function loadOwnerReportsData(pool, rawFrom, rawTo, rawBreakdown) {
-  const [dateRows] = await pool.execute("SELECT CURRENT_DATE::text today,date_trunc('month',CURRENT_DATE)::date::text month_start");
+  const [dateRows] = await pool.execute("SELECT (now() AT TIME ZONE 'Asia/Manila')::date::text today,date_trunc('month',now() AT TIME ZONE 'Asia/Manila')::date::text month_start");
   const from = reportDateInput(rawFrom, String(dateRows[0].month_start).slice(0, 10), "from");
   const to = reportDateInput(rawTo, String(dateRows[0].today).slice(0, 10), "to");
   if (from > to) throw Object.assign(new Error("The From date must be on or before the To date."), { statusCode: 400 });
   const breakdown = REPORT_BREAKDOWNS.find(item => item.value === rawBreakdown) || (rawBreakdown ? null : REPORT_BREAKDOWNS[0]);
   if (!breakdown) throw Object.assign(new Error("Choose a valid report breakdown."), { statusCode: 400 });
   const salesCte = completedSalesCteSql();
-  const dateWhere = " WHERE created_at>=?::date AND created_at<?::date+INTERVAL '1 day'";
+  const dateWhere = " WHERE created_at>=(?::date::timestamp AT TIME ZONE 'Asia/Manila') AND created_at<((?::date+INTERVAL '1 day')::timestamp AT TIME ZONE 'Asia/Manila')";
   const [summaryRows] = await pool.execute(
     salesCte + " SELECT COUNT(transaction_id)::int completed_sales,COALESCE(SUM(revenue),0)::numeric revenue," +
     "COALESCE(SUM(gross_profit),0)::numeric gross_profit,COALESCE(SUM(units_sold),0)::bigint units_sold " +
@@ -518,6 +501,7 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
   }
   const storeSettings = await readStoreSettings(pool);
   const privateAccess = access?.role === "owner";
+  const dailySalesSyncStatus = privateAccess ? await dailySalesSummaryData.latestSyncStatus(pool) : undefined;
   const selectedDashboardPeriod = privateAccess && DASHBOARD_PERIODS.some(item => item.key === requestedPeriod) ? requestedPeriod : "today";
   const sellerParam = ownerAccess ? [] : [user.id];
   const salesScope = ownerAccess ? "" : " AND EXISTS (SELECT 1 FROM order_items x WHERE x.order_id=o.id AND x.seller_id=?)";
@@ -636,6 +620,7 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
     orderCourierOptions: [...new Set([...(storeSettings.couriers || []).map(courier => courier.name), ...orders.map(order => order.logisticsName).filter(Boolean)])].map(name => ({ value: name, label: name })),
     lowStockThreshold: storeSettings.receipt.lowStockThreshold,
     storeSettings: privateAccess ? storeSettings : undefined,
+    dailySalesSyncStatus,
     customers: customers.map((row) => ({ ...row, id: Number(row.id), orderCount: Number(row.orderCount), lifetimeSpend: Number(row.lifetimeSpend) })),
     customerDirectory: customerDirectoryResult.customers, customerFilterOptions: customerDirectoryResult.filterOptions,
     ...walkInSalesWorkspace,
@@ -1419,8 +1404,17 @@ async function dispatchApi(request, response, url, pool) {
   if (method === "GET" && route === "/api/admin/access") return json(response, 200, { access: workspaceAccess(user) });
   if (route === "/api/admin/store-settings") {
     if (roleOf(user) !== "owner") return fail(response, 403, "Access denied", "access_denied");
-    if (method === "GET") return json(response, 200, { settings: await readStoreSettings(pool) });
+    if (method === "GET") return json(response, 200, { settings: await readStoreSettings(pool), syncStatus: await dailySalesSummaryData.latestSyncStatus(pool) });
     if (method === "PUT") return json(response, 200, { settings: await saveStoreSettings(pool, await readJson(request)) });
+  }
+  if (route === "/api/admin/daily-sales-sync/run") {
+    if (roleOf(user) !== "owner") return fail(response, 403, "Access denied", "access_denied");
+    if (method === "POST") {
+      const sync = await dailySalesSummaryData.sendDailySalesSummary(pool, { trigger: "manual" });
+      const syncStatus = await dailySalesSummaryData.latestSyncStatus(pool);
+      if (sync.status === "failed") return fail(response, 500, sync.error || "Daily sales sync failed.", "daily_sales_sync_failed");
+      return json(response, 200, { ...sync, syncStatus });
+    }
   }
   if (route === "/api/admin/profile") {
     if (method === "GET") {

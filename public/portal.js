@@ -1219,8 +1219,9 @@
   }
   const paymentNames = { cash: "Cash", cash_on_delivery: "Cash on Delivery", gcash: "GCash", maya: "Maya", card: "Card", bank_transfer: "Bank Transfer" };
   const settingsFields = (name, value, options = "") => `<label class="auth-field">${name}<input name="${value[0]}" value="${esc(value[1])}" ${options} /></label>`;
-  function storeSettingsPanel(settings) {
+  function storeSettingsPanel(settings, syncStatus) {
     const profile = settings.profile, receipt = settings.receipt;
+    const lastSync = syncStatus?.syncedAt ? new Date(syncStatus.syncedAt).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Manila" }) : "Not yet run";
     const tabs = [["profile","Store Profile"],["payments","Payments"],["delivery","Delivery"],["receipt","Receipt"]];
     return `<section class="dashboard-panel table-panel module-panel" id="store-settings">
       <div class="panel-heading panel-heading-table"><div><div class="eyebrow">OWNER / STORE</div><h2>STORE SETTINGS</h2></div></div>
@@ -1249,7 +1250,9 @@
         ${settingsFields("RECEIPT HEADER",["header",receipt.header],"required maxlength=\"250\"")}
         ${settingsFields("RECEIPT FOOTER",["footer",receipt.footer],"required maxlength=\"500\"")}
         ${settingsFields("DAILY SYNC TIME",["dailySyncTime",receipt.dailySyncTime],"type=\"time\" required")}
-        <p class="panel-footnote">The sales summary is sent to the company system automatically at this time every day.</p>
+        <p class="panel-footnote">The daily summary syncs at the configured time. Changes to this time take effect the next day.</p>
+        <p class="panel-footnote" data-daily-sync-status aria-live="polite">LAST SYNC: ${esc(lastSync)}${syncStatus?.status ? " · STATUS: " + esc(syncStatus.status.toUpperCase()) : ""}</p>
+        <button type="button" class="panel-link" data-action="run-daily-sales-sync">RUN SYNC NOW ↗</button>
         <button class="panel-link" type="submit">SAVE CHANGES ↗</button>
       </form></div>
     </section>`;
@@ -1453,7 +1456,7 @@ function dashboardSalesChart(values, periodLabel) {
       <div class="table-scroll"><table><thead><tr><th>ORDER ID</th><th>CUSTOMER</th><th>DATE</th><th>COURIER</th><th>TRACKING NUMBER</th><th>PAYMENT</th><th>STATUS</th><th>TOTAL</th><th>ACTIONS</th></tr></thead><tbody>${orderRows(data.orders)}</tbody></table></div>
       <div class="panel-footnote">ORDERS AND INVENTORY UPDATE LIVE</div></section>
       ${productCatalogPanel(data)}${inventoryPanel(data)}
-      ${isOwner ? `${customersPanel(data.customerDirectory || [], data.customerFilterOptions || {})}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile, data.access.passwordPolicy)}
+      ${isOwner ? `${customersPanel(data.customerDirectory || [], data.customerFilterOptions || {})}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries)}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings, data.dailySalesSyncStatus) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile, data.access.passwordPolicy)}
       <footer class="workspace-footer"><span>JACOH / OPERATIONS</span><span>LIVE DATABASE · ${esc(data.user.accountType.toUpperCase())} ACCOUNT</span><a href="/">BACK TO SHOP ↑</a></footer></main></div></div>`;
   }
 
@@ -1823,6 +1826,17 @@ function dashboardSalesChart(values, periodLabel) {
     const action = button.dataset.action;
     if (dashboardData && !dashboardData.access.actions.includes(action)) { selectWorkspacePanel("overview", true); notify("Access denied", "workspace-message"); return; }
     try {
+      if (action === "run-daily-sales-sync") {
+        if (dashboardData?.access.role !== "owner") { notify("Access denied", "workspace-message"); return; }
+        button.disabled = true;
+        try {
+          const result = await api.request("/api/admin/daily-sales-sync/run", { method: "POST", body: "{}" });
+          if (result.status !== "success") throw new Error(result.error || "Daily sales sync failed.");
+          await refreshDashboard("Daily sales sync completed.", "store-settings");
+        } catch (error) { notify(error.message, "workspace-message"); }
+        finally { if (button.isConnected) button.disabled = false; }
+        return;
+      }
       if (action === "toggle-notifications") {
         const panel = root.querySelector("#dashboard-notifications");
         if (!panel) return;

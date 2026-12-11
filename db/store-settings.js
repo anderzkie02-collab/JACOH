@@ -53,7 +53,38 @@ async function readStoreSettings(pool) {
 }
 async function saveStoreSettings(pool, input) {
   const value = validateSettings(input);
-  await pool.execute("INSERT INTO store_settings (id,settings,updated_at) VALUES (1,?::jsonb,now()) ON CONFLICT (id) DO UPDATE SET settings=excluded.settings,updated_at=excluded.updated_at", [JSON.stringify(value)]);
-  return value;
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const current = await readStoreSettings(connection);
+    await connection.execute("INSERT INTO store_settings (id,settings,updated_at) VALUES (1,?::jsonb,now()) ON CONFLICT (id) DO UPDATE SET settings=excluded.settings,updated_at=excluded.updated_at", [JSON.stringify(value)]);
+    if (current.receipt.dailySyncTime !== value.receipt.dailySyncTime) {
+      const [todayRows] = await connection.execute("SELECT (now() AT TIME ZONE 'Asia/Manila')::date::text today");
+      const today = String(todayRows[0].today).slice(0, 10);
+      const [stateRows] = await connection.execute(
+        "SELECT active_time::text activeTime,pending_time::text pendingTime,effective_date::text effectiveDate " +
+        "FROM public.daily_sales_sync_state WHERE organization_id=1 FOR UPDATE"
+      );
+      const state = stateRows[0];
+      const effectiveDate = String(state?.effectiveDate || "").slice(0, 10);
+      const activeTime = state
+        ? (effectiveDate <= today ? state.pendingTime : state.activeTime)
+        : current.receipt.dailySyncTime;
+      await connection.execute(
+        "INSERT INTO public.daily_sales_sync_state (organization_id,active_time,pending_time,effective_date,updated_at) " +
+        "VALUES (1,?::time,?::time,(now() AT TIME ZONE 'Asia/Manila')::date+1,now()) " +
+        "ON CONFLICT (organization_id) DO UPDATE SET active_time=excluded.active_time,pending_time=excluded.pending_time," +
+        "effective_date=excluded.effective_date,updated_at=now()",
+        [activeTime, value.receipt.dailySyncTime]
+      );
+    }
+    await connection.commit();
+    return value;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 }
 module.exports = { PAYMENT_KEYS, defaults, readStoreSettings, saveStoreSettings, validateSettings };
