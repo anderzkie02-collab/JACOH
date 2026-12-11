@@ -66,7 +66,7 @@ body.customer-account-active > :not(#customer-account-page) { display: none !imp
 .reviews-empty { color: var(--muted); margin: 0; }
 .review-item { padding: 12px 0; border-top: 1px solid #ecebe4; }
 .review-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.review-head small { color: var(--muted); font-size: 10px; letter-spacing: .08em; }
+.review-head small { color: var(--muted); font-size: 11px; letter-spacing: .08em; }
 .review-item p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rating-row .stars { font-size: 11px; }
 
@@ -83,7 +83,7 @@ body.customer-account-active > :not(#customer-account-page) { display: none !imp
 .image-drop-status.error { color: #b3261e; }
 
 @media (max-width: 640px) {
-  .acct-track li { font-size: 10px; letter-spacing: .04em; }
+  .acct-track li { font-size: 11px; letter-spacing: .04em; }
   .acct-item { grid-template-columns: 52px 1fr; }
   .acct-item > b { grid-column: 2; }
   .customer-account-actions span { display: none; }
