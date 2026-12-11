@@ -1,3 +1,4 @@
+const { writeActivity } = require("./activity");
 const PAYMENT_KEYS = ["cash", "cash_on_delivery", "gcash", "maya", "card", "bank_transfer"];
 const defaults = {
   profile: { businessName: "JACOH Apparel", tagline: "", address: "", phone: "", email: "", status: "Active" },
@@ -51,7 +52,7 @@ async function readStoreSettings(pool) {
   const saved = rows[0]?.settings || {};
   return { ...defaults, ...saved, profile: { ...defaults.profile, ...saved.profile }, payments: { ...defaults.payments, ...saved.payments }, receipt: { ...defaults.receipt, ...saved.receipt }, couriers: Array.isArray(saved.couriers) ? saved.couriers : defaults.couriers };
 }
-async function saveStoreSettings(pool, input) {
+async function saveStoreSettings(pool, input, user = null) {
   const value = validateSettings(input);
   const connection = await pool.getConnection();
   try {
@@ -78,6 +79,7 @@ async function saveStoreSettings(pool, input) {
         [activeTime, value.receipt.dailySyncTime]
       );
     }
+    if (user?.id) await writeActivity(connection, user.id, "store.settings_saved", "Store settings saved");
     await connection.commit();
     return value;
   } catch (error) {

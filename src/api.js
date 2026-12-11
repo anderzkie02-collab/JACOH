@@ -16,6 +16,7 @@ function inventoryDataLayer() {
 }
 const { readStoreSettings, saveStoreSettings } = require("../db/store-settings");
 const dailySalesSummaryData = require("../db/daily-sales-summary");
+const activityData = require("../db/activity");
 const { roleOf, workspaceAccess, canCallAdminApi, ADMIN_PASSWORD_POLICY } = require("../db/admin-access");
 const { phoneNumber, deliveryAddress } = require("./customer-address");
 
@@ -592,8 +593,7 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
        WHERE u.account_type='customer' ORDER BY u.created_at DESC`
     );
     customerAccounts = customerAccountRows.map((row) => ({ ...row, id: Number(row.id), suspensionPermanent: Boolean(row.suspensionPermanent) }));
-    const [logs] = await pool.execute("SELECT a.id,a.event_type event,a.details,u.full_name actor,a.created_at createdAt FROM activity_logs a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.created_at DESC LIMIT 100");
-    activityRows = logs;
+    activityRows = [];
   }
   const inventory = await inventoryDataLayer().loadInventory(pool, storeSettings);
   const walkInSalesWorkspace = await walkInSalesData.loadWorkspaceData(pool, storeSettings);
@@ -1433,7 +1433,7 @@ async function dispatchApi(request, response, url, pool) {
   if (route === "/api/admin/store-settings") {
     if (roleOf(user) !== "owner") return fail(response, 403, "Access denied", "access_denied");
     if (method === "GET") return json(response, 200, { settings: await readStoreSettings(pool), syncStatus: await dailySalesSummaryData.latestSyncStatus(pool) });
-    if (method === "PUT") return json(response, 200, { settings: await saveStoreSettings(pool, await readJson(request)) });
+    if (method === "PUT") return json(response, 200, { settings: await saveStoreSettings(pool, await readJson(request), user) });
   }
   if (route === "/api/admin/daily-sales-sync/run") {
     if (roleOf(user) !== "owner") return fail(response, 403, "Access denied", "access_denied");
@@ -1780,14 +1780,37 @@ async function dispatchApi(request, response, url, pool) {
         : [status,responseText || null,responseText,user.id,responseText,inquiryRoute[1],user.id]
     );
     if (!result.affectedRows) return fail(response, 404, "Inquiry not found.", "inquiry_not_found");
-    await activity(pool, user.id, "inquiry.updated", `Inquiry ${inquiryRoute[1]}: ${status}`);
+    await activity(pool, user.id, responseText ? "inquiry.replied" : "inquiry.updated", `Inquiry ${inquiryRoute[1]}: ${status}`);
     return json(response, 200, { ok: true });
   }
 
-  if (method === "GET" && route === "/api/activity") {
-    if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
-    const [rows] = await pool.execute("SELECT a.id,a.event_type event,a.details,u.full_name actor,a.created_at createdAt FROM activity_logs a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.created_at DESC LIMIT 200");
-    return json(response, 200, { activity: rows });
+  if (route === "/api/activity") {
+    if (roleOf(user) !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
+    if (method === "GET") {
+      const result = await activityData.loadActivity(pool, {
+        page: url.searchParams.get("page"),
+        search: url.searchParams.get("search"),
+        module: url.searchParams.get("module"),
+        role: url.searchParams.get("role")
+      });
+      return json(response, 200, result);
+    }
+    if (method === "POST") {
+      const body = await readJson(request);
+      const action = text(body.action, 16, "Report action");
+      const report = text(body.report, 16, "Report type");
+      const period = text(body.period || "", 120, "Covered period", false);
+      if (!["export", "print"].includes(action) || !["sales", "inventory"].includes(report) || (report === "inventory" && action !== "export")) {
+        return fail(response, 400, "Choose a valid report action.", "invalid_report_action");
+      }
+      const reportName = report === "inventory" ? "Inventory report" : "Sales report";
+      const actionLabel = reportName + (action === "export" ? " exported" : " printed");
+      const resultLabel = period || "Success";
+      await activity(pool, user.id, action === "export" ? "report.exported" : "report.printed", reportName + " · " + resultLabel, {
+        module: "Reports", action: actionLabel, coveredPeriodResult: resultLabel
+      });
+      return json(response, 201, { ok: true });
+    }
   }
   return false;
 }

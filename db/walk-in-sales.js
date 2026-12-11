@@ -1,3 +1,4 @@
+const { writeActivity } = require("./activity");
 const crypto = require("node:crypto");
 const { PAYMENT_KEYS, readStoreSettings } = require("./store-settings");
 const { roleOf } = require("./admin-access");
@@ -184,6 +185,7 @@ async function createWalkInSale(pool, user, input) {
         [item.productId, item.sellerId, user.id, item.variantId, -item.quantity, saleId]
       );
     }
+    await writeActivity(connection, user.id, "walk_in_sale.saved", `${saleId} · ₱${Number(total).toLocaleString("en-PH")}`);
     await connection.commit();
     return {
       saleId, customerName, recordedByName, subtotal, discount, total,

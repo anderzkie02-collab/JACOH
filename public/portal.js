@@ -3,6 +3,9 @@
   const titles = { "/sign-in": "Account access — JACOH Apparel", "/sign-up": "Create account — JACOH Apparel", "/forgot-password": "Reset customer password — JACOH Apparel", "/reset-password": "Choose a new password — JACOH Apparel", "/seller": "Staff Portal — JACOH Apparel", "/staff": "Staff Portal — JACOH Apparel", "/owner": "Admin Portal — JACOH Apparel" };
   const api = window.JacohAPI;
   let dashboardData = null;
+  let activityData = null;
+  let activityFilters = { page: 1, search: "", module: "", role: "" };
+  let activityRequestSequence = 0;
   let ownerReportData = null;
   let reportRequestSequence = 0;
   let reportFilters = { from: "", to: "", breakdown: "date" };
@@ -401,6 +404,10 @@
       if (sequence === reportRequestSequence) notify(error.message, "workspace-message");
     }
   }
+  function recordReportActivity(action, report, period) {
+    return api.request("/api/activity", { method: "POST", body: JSON.stringify({ action, report, period }) })
+      .catch((error) => { if (error.status !== 401) notify("The report action could not be added to Activity.", "workspace-message"); });
+  }
   function downloadReport() {
     const data = ownerReportData;
     if (!data) return notify("Report data is not ready yet.", "workspace-message");
@@ -416,6 +423,7 @@
     link.href = url;
     link.download = "jacoh-sales-report-" + data.from + "-to-" + data.to + "-" + data.breakdown + ".csv";
     link.click();
+    void recordReportActivity("export", "sales", data.from + " to " + data.to);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify("The selected sales breakdown CSV has been downloaded.", "workspace-message");
   }
@@ -431,6 +439,7 @@
     link.href = url;
     link.download = "jacoh-inventory-health-" + new Date().toISOString().slice(0, 10) + ".csv";
     link.click();
+    void recordReportActivity("export", "inventory", ownerReportData?.to ? "Current inventory as of " + ownerReportData.to : "Current inventory");
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify("The current inventory CSV has been downloaded.", "workspace-message");
   }
@@ -439,6 +448,7 @@
     if (!data) return notify("Report data is not ready yet.", "workspace-message");
     const printWindow = window.open("", "_blank");
     if (!printWindow) return notify("Allow pop-ups to print this report.", "workspace-message");
+    void recordReportActivity("print", "sales", data.from + " to " + data.to);
     const summary = data.metrics || {};
     const breakdownRows = (data.breakdownRows || []).map(row => '<tr><td>' + esc(row.label) + '</td><td>' +
       esc(Number(row.unitsSold) || 0) + '</td><td>' + esc(money(row.revenue)) + '</td><td>' +
@@ -575,6 +585,8 @@
       window.scrollTo(0, 0);
     }
     if (panelId === "products") applyProductFilters();
+    if (panelId === "activity" && root.dataset.workspaceRole === "owner") void loadActivity();
+    else activityRequestSequence++;
     if (denied) notify("Access denied", "workspace-message");
     if (panelId === "reports" && root.dataset.workspaceRole === "owner") void loadOwnerReport();
     if (panelId === "analytics" && root.dataset.workspaceRole === "owner" && root.dataset.olapInitialized !== "true") {
@@ -1229,9 +1241,48 @@
     </section>`;
   }
 
-  function activityPanel(entries) {
-    const rows = entries.length ? entries.map((item) => `<tr><td>${esc(item.event)}</td><td>${esc(item.actor || "System")}</td><td>${esc(item.details)}</td><td>${date(item.createdAt)}</td></tr>`).join("") : `<tr><td colspan="4" class="empty-table">Account, product, stock and order events will appear here.</td></tr>`;
-    return `<section class="dashboard-panel table-panel module-panel" id="activity"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">AUDIT TRAIL</div><h2>ACTIVITY</h2></div></div><div class="table-scroll"><table><thead><tr><th>EVENT</th><th>ACTOR</th><th>DETAIL</th><th>TIME</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">PERSISTENT OWNER AUDIT RECORDS</div></section>`;
+  function activityPanel(data = activityData) {
+    const items = Array.isArray(data?.items) ? data.items : [];
+    const filters = data?.filters || activityFilters;
+    const page = data?.pagination || { from: 0, to: 0, total: 0, page: 1, hasPrevious: false, hasNext: false };
+    const options = data?.options || { modules: [], roles: [], searchMaxLength: undefined };
+    const moduleOptions = [{ value: "", label: "All modules" }, ...(options.modules || []).map((value) => ({ value, label: value }))];
+    const roleOptions = [{ value: "", label: "All" }, ...(options.roles || []).map((value) => ({ value, label: value }))];
+    const rows = items.length ? items.map((item) => `<tr><td>${dateTime(item.createdAt)}</td><td>${esc(item.person || "Unknown")}</td><td>${esc(item.role || "Unknown")}</td><td>${esc(item.action || "Unknown")}</td><td>${esc(item.coveredPeriodResult || "Unknown")}</td><td>${esc(item.module || "Unknown")}</td></tr>`).join("") : `<tr><td colspan="6" class="empty-table">${data ? "No activity records match these filters." : "Loading activity…"}</td></tr>`;
+    return `<section class="dashboard-panel table-panel module-panel" id="activity">
+      <div class="panel-heading panel-heading-table"><div><div class="eyebrow">AUDIT TRAIL</div><h2>ACTIVITY</h2></div></div>
+      <p class="panel-footnote">Searchable activity across the organization.</p>
+      <form class="product-catalog-filters" data-activity-filter-form>
+        ${formField("search", "SEARCH", { value: filters.search || "", required: false, placeholder: "Action or staff name", maxlength: options.searchMaxLength })}
+        ${selectField("module", "MODULE", moduleOptions, filters.module || "", false)}
+        ${selectField("role", "ROLE", roleOptions, filters.role || "", false)}
+        <button class="workspace-primary" type="submit">SEARCH <span>↗</span></button>
+      </form>
+      <div class="table-scroll"><table><thead><tr><th>TIMESTAMP</th><th>PERSON</th><th>ROLE</th><th>ACTION</th><th>COVERED PERIOD / RESULT</th><th>MODULE</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="panel-footnote">Showing ${Number(page.from) || 0}-${Number(page.to) || 0} of ${Number(page.total) || 0}</div>
+      <div class="order-filters" aria-label="Activity pages"><button type="button" data-activity-page="${Math.max(1, Number(page.page || 1) - 1)}" ${page.hasPrevious ? "" : "disabled"}>PREVIOUS</button><button type="button" data-activity-page="${Number(page.page || 1) + 1}" ${page.hasNext ? "" : "disabled"}>NEXT</button></div>
+    </section>`;
+  }
+  async function loadActivity(overrides = {}) {
+    if (dashboardData?.access.role !== "owner" || root.dataset.activeWorkspacePanel !== "activity") return;
+    activityFilters = { ...activityFilters, ...overrides };
+    const sequence = ++activityRequestSequence;
+    const query = new URLSearchParams({
+      page: String(activityFilters.page || 1),
+      search: activityFilters.search || "",
+      module: activityFilters.module || "",
+      role: activityFilters.role || ""
+    });
+    try {
+      const data = await api.request("/api/activity?" + query.toString());
+      if (sequence !== activityRequestSequence || root.dataset.activeWorkspacePanel !== "activity") return;
+      activityData = data;
+      activityFilters = { ...data.filters, page: data.pagination.page };
+      const panel = root.querySelector("#activity");
+      if (panel) panel.outerHTML = activityPanel(data);
+    } catch (error) {
+      if (sequence === activityRequestSequence && error.status !== 401) notify(error.message, "workspace-message");
+    }
   }
   function placeholderPanels(access) {
     return access.menu.filter(item => item.placeholder && item.id !== "store-settings").map(item => `<section class="dashboard-panel table-panel module-panel" id="${esc(item.id)}"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">JACOH / OPERATIONS</div><h2>${esc(item.label)}</h2></div></div><p class="empty-table">${esc(item.placeholder)}</p></section>`).join("");
@@ -1458,7 +1509,7 @@ function dashboardSalesChart(values, periodLabel) {
     const navLinks = nav.map(({id,label,mark},index) => `<a class="workspace-nav-link ${index===0?"active":""}" href="#${id}" data-workspace-nav="${id}" data-workspace-label="${label}" ${index===0?'aria-current="page"':""}>${icon(mark)}<span>${label}</span>${id==="inventory" ? `<b>${Number(data.inventoryAlertCount) || 0}</b>` : ""}</a>`).join("");
     const topProducts = data.topProducts.length ? data.topProducts.map((item,index) => `<div class="stock-alert"><span class="alert-number">${String(index+1).padStart(2,"0")}</span><div><strong>${esc(item.name)}</strong><small>${item.unitsOrdered} units ordered</small></div></div>`).join("") : `<p class="empty-table">Top products appear after the first orders.</p>`;
     const lowStockRows = low.length ? low.slice(0,8).map((item) => `<div class="inventory-item"><img src="${esc(item.image)}" alt=""/><div><strong>${esc(item.name)}</strong><small>${esc(item.sku)} · ${item.stock} units left</small></div><span class="inventory-level"><i style="width:${Math.max(12,Math.min(100,item.stock*6))}%"></i></span></div>`).join("") : `<p class="empty-table">All active products are above the low-stock threshold.</p>`;
-    const ownerModules = isOwner ? `${portalUsersPanel(data)}${activityPanel(data.activity)}${analyticsPanel()}` : "";
+    const ownerModules = isOwner ? `${portalUsersPanel(data)}${activityPanel()}${analyticsPanel()}` : "";
     return `<div class="workspace-layout"><aside class="workspace-sidebar">${logo()}<div class="workspace-role-label">${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}<span class="preview-tag">LIVE</span></div><div class="workspace-nav-label">${isOwner?"ADMIN TOOLS":"STAFF TOOLS"}</div><nav class="workspace-nav" aria-label="${isOwner?"Admin":"Staff"} navigation">${navLinks}</nav><div class="sidebar-spacer"></div><div class="workspace-help"><span>J</span><div><strong>${esc(data.user.name)}</strong><small>${esc(data.user.email)}</small></div><b>↗</b></div><button class="sidebar-store-link" type="button" data-action="logout">← SIGN OUT</button></aside>
       <div class="workspace-main"><header class="workspace-topbar"><div class="workspace-crumb"><span>JACOH /</span> ${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}</div><div class="workspace-top-actions"><div class="table-tools"><input type="search" data-global-search placeholder="${isOwner?"Search products, orders, customers":"Search products and orders"}" aria-label="Global search" /></div><button class="workspace-account-link" type="button" data-action="toggle-notifications" aria-label="Stock notifications" aria-expanded="false" title="Low-stock and out-of-stock notifications">ALERTS ${hasUnreadAlerts(data) ? '<span class="sample-data-label" data-alert-unread-dot aria-label="Unread alerts"><i></i></span>' : ""}</button><span class="sample-data-label"><i></i> LIVE DATABASE CONNECTION</span><button class="workspace-account-link" type="button" data-action="change-password">PASSWORD</button><button class="workspace-avatar" type="button" data-action="profile" aria-label="My profile" title="My profile">${esc(data.user.name.split(/\s+/).map((x)=>x[0]).join("").slice(0,2).toUpperCase())}</button></div></header>
       <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"STAFF"}</div><h1>${isOwner?"DASHBOARD":"TODAY'S WORK"}</h1><p>${isOwner?"Your store activity at a glance.":esc(data.user.name)+" · today's staff work."}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div class="transaction-sync-tools"><button class="panel-link" type="button" data-action="refresh-dashboard">REFRESH ↻</button><span data-sync-status role="status">Updated ${esc(dateTime(data.generatedAt))} · auto refresh every 15 seconds</span></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>${dashboardNotificationMarkup(data)}<section id="global-search-results" class="dashboard-panel quick-panel" hidden></section>${isOwner ? ownerDashboardMarkup(data) : staffDashboardMarkup(data)}
@@ -1521,6 +1572,13 @@ function dashboardSalesChart(values, periodLabel) {
   }
 
   root.addEventListener("submit", async (event) => {
+    const activityForm = event.target.closest("[data-activity-filter-form]");
+    if (activityForm) {
+      event.preventDefault();
+      if (dashboardData?.access.role !== "owner") { notify("Access denied", "workspace-message"); return; }
+      await loadActivity({ page: 1, search: activityForm.elements.search.value.trim(), module: activityForm.elements.module.value, role: activityForm.elements.role.value });
+      return;
+    }
     const requestReset = event.target.closest("[data-password-reset-request]");
     if (requestReset) {
       event.preventDefault(); if (!requestReset.reportValidity()) return;
@@ -1836,6 +1894,12 @@ function dashboardSalesChart(values, periodLabel) {
   });
 
   root.addEventListener("click", async (event) => {
+    const activityPage = event.target.closest("[data-activity-page]");
+    if (activityPage) {
+      if (dashboardData?.access.role !== "owner") { notify("Access denied", "workspace-message"); return; }
+      if (!activityPage.disabled) await loadActivity({ page: Number(activityPage.dataset.activityPage) || 1 });
+      return;
+    }
     const feedbackTab = event.target.closest("[data-feedback-tab]");
     if (feedbackTab) {
       if (dashboardData?.access.role !== "owner") { notify("Access denied", "workspace-message"); return; }

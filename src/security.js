@@ -1,4 +1,5 @@
 const crypto = require("node:crypto");
+const { writeActivity } = require("../db/activity");
 
 const SESSION_COOKIE = "jacoh_session";
 const CSRF_COOKIE = "jacoh_csrf";
@@ -167,8 +168,8 @@ async function endSession(request, response, pool) {
   clearCookie(response, request, CSRF_COOKIE, false);
 }
 
-async function activity(pool, actorId, event, details = "") {
-  await pool.execute("INSERT INTO activity_logs (actor_user_id,event_type,details) VALUES (?,?,?)", [actorId || null, event, String(details).slice(0, 500)]);
+async function activity(pool, actorId, event, details = "", options = {}) {
+  return writeActivity(pool, actorId, event, details, options);
 }
 
 async function requireUser(request, response, pool, allowed = ["owner", "staff"]) {
