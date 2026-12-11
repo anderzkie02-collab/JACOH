@@ -21,7 +21,7 @@ const definitions = [
 const aliases = { dashboard: "overview", product: "products", customer: "customers", users: "staff", "customer-feedback": "inquiries", "activity-logs": "activity", settings: "store-settings" };
 const panelId = value => aliases[value] || value;
 const commonActions = ["logout", "refresh-dashboard", "jump-orders", "close-form", "change-password", "profile", "new-walk-in-sale", "print-walk-in-sale", "advance-order", "cancel-order", "edit-order-delivery", "toggle-notifications", "global-search-result"];
-const ownerActions = ["add-walk-in-customer", "add-walk-in-customer-for-sale", "view-customer", "back-customer-directory", "copy-credentials", "download-report", "export-inventory-report", "print-report", "refresh-olap", "download-olap-report", "restock-pick", "restock", "edit-product", "archive-product", "restore-product", "add-product", "invite-staff", "reset-staff-password", "toggle-staff", "suspend-customer", "enable-customer", "clear-expired-suspension", "reply-inquiry", "new-inquiry", "add-stock-order", "add-supplier", "add-inventory-receipt", "receive-stock-order", "cancel-stock-order"];
+const ownerActions = ["add-walk-in-customer", "add-walk-in-customer-for-sale", "view-customer", "back-customer-directory", "copy-credentials", "download-report", "export-inventory-report", "print-report", "refresh-olap", "download-olap-report", "restock-pick", "restock", "edit-product", "archive-product", "restore-product", "add-product", "invite-staff", "edit-portal-user", "reset-staff-password", "toggle-staff", "suspend-customer", "enable-customer", "clear-expired-suspension", "reply-inquiry", "new-inquiry", "add-stock-order", "add-supplier", "add-inventory-receipt", "receive-stock-order", "cancel-stock-order"];
 function workspaceAccess(user) {
   const role = roleOf(user);
   if (!role) return null;
@@ -30,7 +30,7 @@ function workspaceAccess(user) {
     role, label: role === "owner" ? "Owner" : "Staff", home: role === "owner" ? "/owner" : "/staff",
     menu, panels: [...menu.map(item => item.id), "profile"], aliases,
     actions: [...commonActions, ...(role === "owner" ? ownerActions : [])],
-    forms: role === "owner" ? ["password", "stock", "stock-order", "supplier", "product-create", "product-edit", "invite", "inquiry-reply", "inquiry-create", "customer-suspension", "walk-in-customer", "walk-in-sale", "order-delivery"] : ["password", "walk-in-sale", "order-delivery"],
+    forms: role === "owner" ? ["password", "stock", "stock-order", "supplier", "product-create", "product-edit", "invite", "portal-user-edit", "inquiry-reply", "inquiry-create", "customer-suspension", "walk-in-customer", "walk-in-sale", "order-delivery"] : ["password", "walk-in-sale", "order-delivery"],
     canManageProducts: role === "owner",
     profile: { name: user.full_name, email: user.email, role: role === "owner" ? "Owner" : "Staff" }
   };

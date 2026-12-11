@@ -545,8 +545,9 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
     : `SELECT DATE(o.created_at) AS day,SUM(i.unit_price*i.quantity) revenue FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} AND o.created_at>=(CURRENT_DATE-29) AND i.seller_id=? GROUP BY DATE(o.created_at) ORDER BY day`, sellerParam) : [[]];
   let staff = []; let sellers = []; let customerAccounts = []; let activityRows = [];
   if (user.account_type === "owner") {
-    const [users] = await pool.execute("SELECT id,email,full_name name,account_type accountType,active,created_at createdAt FROM users WHERE account_type IN ('owner','seller') ORDER BY account_type,email");
+    const [users] = await pool.execute("SELECT id,email,full_name name,phone,account_type accountType,active,created_at createdAt FROM users WHERE account_type IN ('owner','seller') ORDER BY account_type,email");
     staff = users.map((row) => ({ ...row, accountType: roleOf(row.accountType), id: Number(row.id), active: Boolean(row.active) }));
+    var portalUsers = staff.map((row) => ({ ...row, role: row.accountType === "owner" ? "Owner" : "Staff" }));
     const [sellerRows] = await pool.execute(
       `SELECT u.id,u.email,u.full_name name,u.active,
          (SELECT COUNT(*) FROM products p WHERE p.seller_id=u.id AND p.active=1) products,
@@ -625,7 +626,7 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
     ...walkInSalesWorkspace,
     stockMovements: movements.map((row) => ({ ...row, id: Number(row.id), quantityDelta: Number(row.quantityDelta) })),
     inquiries, topProducts: topProducts.map((row) => ({ ...row, unitsOrdered: Number(row.unitsOrdered) })),
-    dailyRevenue: dailyRevenue.map((row) => ({ ...row, revenue: Number(row.revenue) })), staff, sellers, customerAccounts, activity: activityRows
+    dailyRevenue: dailyRevenue.map((row) => ({ ...row, revenue: Number(row.revenue) })), staff, sellers, portalUsers: portalUsers || [], customerAccounts, activity: activityRows
   };
 }
 
@@ -1627,28 +1628,42 @@ async function dispatchApi(request, response, url, pool) {
 
   if (method === "GET" && route === "/api/staff") {
     if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
-    const data = await dashboard(pool, user, "all"); return json(response, 200, { staff: data.staff, sellers: data.sellers });
+    const data = await dashboard(pool, user, "all"); return json(response, 200, { users: data.portalUsers || [], staff: data.staff, sellers: data.sellers });
   }
   if (method === "POST" && route === "/api/staff") {
     if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
-    const body = await readJson(request); const name = text(body.name, 120, "Full name"); const address = email(body.email); const temporaryPassword = randomToken(18);
+    const body = await readJson(request); const name = text(body.name, 120, "Full name"); const address = email(body.email); const phone = phoneNumber(body.phone); const temporaryPassword = randomToken(18);
     try {
       const hash = await bcrypt.hash(temporaryPassword, 12);
-      const [result] = await pool.execute("INSERT INTO users (email,full_name,password_hash,account_type) VALUES (?,?,?,'seller')", [address,name,hash]);
+      const [result] = await pool.execute("INSERT INTO users (email,full_name,phone,password_hash,account_type) VALUES (?,?,?,?,'seller')", [address,name,phone,hash]);
       await activity(pool, user.id, "seller.created", address);
-      return json(response, 201, { id: Number(result.insertId), name, email: address, temporaryPassword, accountType: "staff" });
+      return json(response, 201, { id: Number(result.insertId), name, email: address, phone, temporaryPassword, accountType: "staff" });
     } catch (error) { if (error.code === "ER_DUP_ENTRY") return fail(response, 409, "An account with that email already exists.", "email_in_use"); throw error; }
   }
   const staffRoute = route.match(/^\/api\/staff\/(\d+)$/);
   if (method === "PATCH" && staffRoute) {
     if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
-    const body = await readJson(request); const active = body.active === true;
+    const body = await readJson(request);
+    if (typeof body.active !== "boolean") return fail(response, 400, "Choose whether to activate or deactivate this Staff account.", "invalid_status");
+    const active = body.active;
     const [rows] = await pool.execute("SELECT email FROM users WHERE id=? AND account_type='seller' LIMIT 1", [staffRoute[1]]);
     if (!rows.length) return fail(response, 404, "Staff account not found.", "staff_not_found");
     await pool.execute("UPDATE users SET active=? WHERE id=?", [active ? 1 : 0, staffRoute[1]]);
     if (!active) await pool.execute("DELETE FROM sessions WHERE user_id=?", [staffRoute[1]]);
     await activity(pool, user.id, active ? "seller.activated" : "seller.deactivated", rows[0].email);
     return json(response, 200, { ok: true, active });
+  }
+  const portalUserRoute = route.match(/^\/api\/users\/(\d+)$/);
+  if (method === "PATCH" && portalUserRoute) {
+    if (user.account_type !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
+    const body = await readJson(request);
+    const name = text(body.name, 120, "Full name");
+    const phone = phoneNumber(body.phone, false);
+    const [rows] = await pool.execute("SELECT id,email,account_type accountType FROM users WHERE id=? AND account_type IN ('owner','seller') LIMIT 1", [portalUserRoute[1]]);
+    if (!rows.length) return fail(response, 404, "Portal user not found.", "user_not_found");
+    await pool.execute("UPDATE users SET full_name=?,phone=?,updated_at=now() WHERE id=? AND account_type IN ('owner','seller')", [name, phone || null, portalUserRoute[1]]);
+    await activity(pool, user.id, "portal_user.updated", rows[0].email);
+    return json(response, 200, { ok: true, id: Number(rows[0].id), name, email: rows[0].email, phone, role: roleOf(rows[0].accountType) === "owner" ? "Owner" : "Staff" });
   }
   const resetStaffRoute = route.match(/^\/api\/staff\/(\d+)\/reset-password$/);
   if (method === "POST" && resetStaffRoute) {

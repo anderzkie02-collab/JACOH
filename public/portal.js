@@ -49,7 +49,7 @@
     "store-settings": ["#store-settings"],
     orders: ["#orders"],
     customers: ["#customers"],
-    staff: ["#team", "#staff"],
+    staff: ["#staff"],
     "stock-records": ["#stock-records"],
     inquiries: ["#inquiries"],
     activity: ["#activity"],
@@ -60,7 +60,7 @@
     inventory: "Review stock on hand and receive inventory.",
     orders: "Review customer orders and update their fulfillment status.",
     customers: "Review customer history from completed store activity.",
-    staff: "Manage Staff accounts and workspace access.",
+    staff: "Manage Portal Users and Staff access.",
     products: "Review product listings.",
     sales: "Record and review walk-in sales.",
     profile: "Your account details.",
@@ -210,8 +210,16 @@
     openWorkspaceForm(root.dataset.activeWorkspacePanel || "overview", "password", "CHANGE PASSWORD", "After saving, you will be signed out and can sign in with the new password.", fields, "UPDATE PASSWORD");
   }
   function openInviteForm() {
-    const fields = `${formField("name", "STAFF FULL NAME", { maxlength: 120, autocomplete: "name" })}${formField("email", "STAFF EMAIL", { type: "email", maxlength: 254, autocomplete: "email", placeholder: "staff@example.com" })}`;
-    openWorkspaceForm("staff", "invite", "CREATE STAFF", "A one-time password will be shown here after the new Staff account is created.", fields, "CREATE STAFF");
+    const fields = `${formField("name", "FULL NAME", { maxlength: 120, autocomplete: "name" })}${formField("email", "EMAIL", { type: "email", maxlength: 254, autocomplete: "email", placeholder: "staff@example.com" })}${formField("phone", "PHONE NUMBER", { type: "tel", maxlength: 16, autocomplete: "tel", placeholder: "09XXXXXXXXX" })}`;
+    openWorkspaceForm("staff", "invite", "ADD STAFF", "Role: Staff. Can handle sales and orders. View-only access to products and inventory.", fields, "ADD STAFF");
+  }
+  function openPortalUserForm(userId) {
+    const item = (dashboardData?.portalUsers || []).find((row) => String(row.id) === String(userId));
+    if (!item) return notify("That portal user could not be found.", "workspace-message");
+    const fields = `${formField("name", "FULL NAME", { value: item.name, maxlength: 120, autocomplete: "name" })}${formField("phone", "PHONE NUMBER", { type: "tel", value: item.phone || "", maxlength: 16, autocomplete: "tel", placeholder: "09XXXXXXXXX", required: false })}`;
+    openWorkspaceForm("staff", "portal-user-edit", "EDIT PORTAL USER", "Update this account’s name and phone number.", fields, "SAVE CHANGES");
+    const form = root.querySelector("#workspace-form-slot form");
+    if (form) form.dataset.recordId = String(item.id);
   }
   function openInquiryForm(inquiryId = "") {
     const item = inquiryId ? dashboardData?.inquiries.find((row) => String(row.id) === String(inquiryId)) : null;
@@ -1155,19 +1163,31 @@
     const from = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
     return `<section class="dashboard-panel table-panel module-panel olap-module" id="analytics"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">OWNER / SALES DATA MART</div><h2>OLAP ANALYTICS</h2></div><div class="olap-actions"><button class="panel-link" type="button" data-action="refresh-olap">REFRESH DATA ↻</button><button class="panel-link" type="button" data-action="download-olap-report" disabled>DOWNLOAD CSV ↗</button></div></div><p class="olap-explainer">Explore order-line data by date, product, category, Seller or order status. This report reads current saved transactions and follows the selected Live or Demo view.</p><form class="olap-filter-form" data-olap-filter-form><label>FROM<input type="date" name="from" value="${from}" required /></label><label>TO<input type="date" name="to" value="${to}" required /></label><label>GROUP BY<select name="groupBy"><option value="month" selected>Month</option><option value="day">Day</option><option value="category">Category</option><option value="product">Product</option><option value="seller">Seller</option><option value="status">Order status</option></select></label><button type="submit" class="workspace-primary">RUN ANALYSIS <span>↗</span></button></form><p class="olap-refresh-status" data-olap-refresh-status role="status" aria-live="polite">Open this panel to load current transaction totals.</p><div class="olap-metrics" data-olap-metrics><p class="empty-table">OLAP metrics will appear after refresh.</p></div><div class="table-scroll olap-table-scroll"><table><thead><tr><th data-olap-group-heading>GROUP</th><th>ORDERS</th><th>CANCELLED</th><th>UNITS</th><th>GROSS ITEM VALUE</th></tr></thead><tbody data-olap-rows><tr><td colspan="5" class="empty-table">No analytics data loaded yet.</td></tr></tbody></table></div><div class="panel-footnote">GROSS MERCHANDISE VALUE EXCLUDES CANCELLED ORDERS AND DELIVERY FEES · COD IS DUE ON DELIVERY, NOT PAID ONLINE</div></section>`;
   }
-  function staffPanel(data) {
-    const rows = data.staff.length ? data.staff.map((item) => `<tr><td><strong>${esc(item.name)}</strong></td><td>${esc(item.email)}</td><td>${esc(item.accountType)}</td><td><span class="status-pill ${item.active ? "status-done" : "status-new"}">${item.active ? "ACTIVE" : "DISABLED"}</span></td><td>${item.accountType === "staff" ? `<button class="table-action" type="button" data-action="reset-staff-password" data-id="${item.id}">RESET PASSWORD</button><button class="table-action" type="button" data-action="toggle-staff" data-id="${item.id}" data-active="${item.active}">${item.active ? "DISABLE" : "ENABLE"}</button>` : "—"}</td></tr>`).join("") : `<tr><td class="empty-table" colspan="5">No staff accounts.</td></tr>`;
-    return `<section class="dashboard-panel table-panel module-panel" id="staff"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">JACOH ACCESS</div><h2>USERS</h2></div></div><div class="table-scroll"><table><thead><tr><th>NAME</th><th>EMAIL</th><th>ACCOUNT</th><th>ACCESS</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">CREATE STAFF FROM THE STAFF ACCOUNTS SECTION ABOVE. STAFF ACCESS CAN BE DISABLED HERE.</div></section>`;
+  function portalUsersPanel(data) {
+    const users = data.portalUsers || [];
+    const rows = users.length ? users.map((item) => {
+      const isOwner = item.role === "Owner";
+      const status = item.active ? "ACTIVE" : "DEACTIVATED";
+      const phone = item.phone || "Phone not provided";
+      return `<tr>
+        <td><strong>${esc(item.name)}</strong></td>
+        <td><div class="seller-cell"><div><strong>${esc(item.email)}</strong><small>${esc(phone)}</small></div></div></td>
+        <td>${esc(item.role)}</td>
+        <td><span class="status-pill ${item.active ? "status-done" : "status-new"}">${status}</span></td>
+        <td>${esc(date(item.createdAt))}</td>
+        <td><button class="table-action" type="button" data-action="edit-portal-user" data-id="${item.id}">EDIT</button>${isOwner ? "" : `<button class="table-action" type="button" data-action="reset-staff-password" data-id="${item.id}">RESET PASSWORD</button><button class="table-action" type="button" data-action="toggle-staff" data-id="${item.id}" data-active="${item.active}">${item.active ? "DEACTIVATE" : "ACTIVATE"}</button>`}</td>
+      </tr>`;
+    }).join("") : `<tr><td class="empty-table" colspan="6">No portal users yet.</td></tr>`;
+    return `<section class="dashboard-panel table-panel module-panel" id="staff">
+      <div class="panel-heading panel-heading-table"><div><div class="eyebrow">JACOH ACCESS</div><h2>PORTAL USERS</h2></div><button class="panel-link" type="button" data-action="invite-staff">ADD STAFF ↗</button></div>
+      <div class="table-scroll"><table><thead><tr><th>NAME</th><th>EMAIL / PHONE</th><th>ROLE</th><th>STATUS</th><th>JOINED</th><th>ACTIONS</th></tr></thead><tbody>${rows}</tbody></table></div>
+    </section>`;
   }
+
   function activityPanel(entries) {
     const rows = entries.length ? entries.map((item) => `<tr><td>${esc(item.event)}</td><td>${esc(item.actor || "System")}</td><td>${esc(item.details)}</td><td>${date(item.createdAt)}</td></tr>`).join("") : `<tr><td colspan="4" class="empty-table">Account, product, stock and order events will appear here.</td></tr>`;
     return `<section class="dashboard-panel table-panel module-panel" id="activity"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">AUDIT TRAIL</div><h2>ACTIVITY</h2></div></div><div class="table-scroll"><table><thead><tr><th>EVENT</th><th>ACTOR</th><th>DETAIL</th><th>TIME</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">PERSISTENT OWNER AUDIT RECORDS</div></section>`;
   }
-  function sellerPanel(sellers) {
-    const rows = sellers.length ? sellers.map((item) => `<tr><td><div class="seller-cell"><span class="seller-monogram">${esc(item.name.slice(0,2).toUpperCase())}</span><div><strong>${esc(item.name)}</strong><small>${esc(item.email)}</small></div></div></td><td>${item.products}</td><td>${item.orders}</td><td><strong>${money(item.sales)}</strong></td><td><span class="status-pill ${item.active ? "status-done" : "status-new"}">${item.active ? "ACTIVE" : "DISABLED"}</span></td></tr>`).join("") : `<tr><td colspan="5" class="empty-table">No staff accounts.</td></tr>`;
-    return `<section class="dashboard-panel table-panel" id="team"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">THE PEOPLE BEHIND THE PIECES</div><h2>STAFF ACCOUNTS</h2></div><button class="panel-link" type="button" data-action="invite-staff">CREATE STAFF ↗</button></div><div class="table-scroll"><table><thead><tr><th>STAFF</th><th>PIECES</th><th>ORDERS</th><th>SALES</th><th>STATE</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">USE USERS BELOW TO RESET PASSWORDS OR CHANGE ACCESS.</div></section>`;
-  }
-
   function placeholderPanels(access) {
     return access.menu.filter(item => item.placeholder && item.id !== "store-settings").map(item => `<section class="dashboard-panel table-panel module-panel" id="${esc(item.id)}"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">JACOH / OPERATIONS</div><h2>${esc(item.label)}</h2></div></div><p class="empty-table">${esc(item.placeholder)}</p></section>`).join("");
   }
@@ -1361,7 +1381,7 @@ function dashboardSalesChart(values, periodLabel) {
     const navLinks = nav.map(({id,label,mark},index) => `<a class="workspace-nav-link ${index===0?"active":""}" href="#${id}" data-workspace-nav="${id}" data-workspace-label="${label}" ${index===0?'aria-current="page"':""}>${icon(mark)}<span>${label}</span>${id==="inventory" ? `<b>${Number(data.inventoryAlertCount) || 0}</b>` : ""}</a>`).join("");
     const topProducts = data.topProducts.length ? data.topProducts.map((item,index) => `<div class="stock-alert"><span class="alert-number">${String(index+1).padStart(2,"0")}</span><div><strong>${esc(item.name)}</strong><small>${item.unitsOrdered} units ordered</small></div></div>`).join("") : `<p class="empty-table">Top products appear after the first orders.</p>`;
     const lowStockRows = low.length ? low.slice(0,8).map((item) => `<div class="inventory-item"><img src="${esc(item.image)}" alt=""/><div><strong>${esc(item.name)}</strong><small>${esc(item.sku)} · ${item.stock} units left</small></div><span class="inventory-level"><i style="width:${Math.max(12,Math.min(100,item.stock*6))}%"></i></span></div>`).join("") : `<p class="empty-table">All active products are above the low-stock threshold.</p>`;
-    const ownerModules = isOwner ? `${sellerPanel(data.sellers)}${staffPanel(data)}${activityPanel(data.activity)}${analyticsPanel()}` : "";
+    const ownerModules = isOwner ? `${portalUsersPanel(data)}${activityPanel(data.activity)}${analyticsPanel()}` : "";
     return `<div class="workspace-layout"><aside class="workspace-sidebar">${logo()}<div class="workspace-role-label">${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}<span class="preview-tag">LIVE</span></div><div class="workspace-nav-label">${isOwner?"ADMIN TOOLS":"STAFF TOOLS"}</div><nav class="workspace-nav" aria-label="${isOwner?"Admin":"Staff"} navigation">${navLinks}</nav><div class="sidebar-spacer"></div><div class="workspace-help"><span>J</span><div><strong>${esc(data.user.name)}</strong><small>${esc(data.user.email)}</small></div><b>↗</b></div><button class="sidebar-store-link" type="button" data-action="logout">← SIGN OUT</button></aside>
       <div class="workspace-main"><header class="workspace-topbar"><div class="workspace-crumb"><span>JACOH /</span> ${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}</div><div class="workspace-top-actions"><div class="table-tools"><input type="search" data-global-search placeholder="${isOwner?"Search products, orders, customers":"Search products and orders"}" aria-label="Global search" /></div><button class="workspace-account-link" type="button" data-action="toggle-notifications" aria-label="Stock notifications" aria-expanded="false" title="Low-stock and out-of-stock notifications">ALERTS ${hasUnreadAlerts(data) ? '<span class="sample-data-label" data-alert-unread-dot aria-label="Unread alerts"><i></i></span>' : ""}</button><span class="sample-data-label"><i></i> LIVE DATABASE CONNECTION</span><button class="workspace-account-link" type="button" data-action="change-password">PASSWORD</button><button class="workspace-avatar" type="button" data-action="profile" aria-label="My profile" title="My profile">${esc(data.user.name.split(/\s+/).map((x)=>x[0]).join("").slice(0,2).toUpperCase())}</button></div></header>
       <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"STAFF"}</div><h1>${isOwner?"DASHBOARD":"TODAY'S WORK"}</h1><p>${isOwner?"Your store activity at a glance.":esc(data.user.name)+" · today's staff work."}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div class="transaction-sync-tools"><button class="panel-link" type="button" data-action="refresh-dashboard">REFRESH ↻</button><span data-sync-status role="status">Updated ${esc(dateTime(data.generatedAt))} · auto refresh every 15 seconds</span></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>${dashboardNotificationMarkup(data)}<section id="global-search-results" class="dashboard-panel quick-panel" hidden></section>${isOwner ? ownerDashboardMarkup(data) : staffDashboardMarkup(data)}
@@ -1678,9 +1698,15 @@ function dashboardSalesChart(values, periodLabel) {
         window.location.assign("/sign-in"); return;
       }
       if (form.dataset.workspaceForm === "invite") {
-        const created = await api.request("/api/staff", { method: "POST", body: JSON.stringify({ name: values.name, email: values.email }) });
+        const created = await api.request("/api/staff", { method: "POST", body: JSON.stringify({ name: values.name, email: values.email, phone: values.phone }) });
+        await refreshDashboard("Staff account created.", "staff");
         showOneTimeCredentials(created);
-        await refreshDashboard("Staff account created.", "staff"); showOneTimeCredentials(created); return;
+        return;
+      }
+      if (form.dataset.workspaceForm === "portal-user-edit") {
+        await api.request(`/api/users/${encodeURIComponent(form.dataset.recordId)}`, { method: "PATCH", body: JSON.stringify({ name: values.name, phone: values.phone }) });
+        await refreshDashboard("Portal user details updated.", "staff");
+        return;
       }
       if (form.dataset.workspaceForm === "inquiry-reply") {
         await api.request(`/api/inquiries/${encodeURIComponent(form.dataset.recordId)}`, { method: "PATCH", body: JSON.stringify({ response: values.response, status: values.status }) });
@@ -1831,6 +1857,7 @@ function dashboardSalesChart(values, periodLabel) {
       if (action === "add-product") { openProductForm(); return; }
       if (action === "change-password") { openPasswordForm(); return; }
       if (action === "invite-staff") { openInviteForm(); return; }
+      if (action === "edit-portal-user") { openPortalUserForm(button.dataset.id); return; }
       if (action === "reset-staff-password") {
         if (!window.confirm("Replace this staff member's password and revoke their active sessions? Their current access will stop immediately.")) return;
         const reset = await api.request(`/api/staff/${button.dataset.id}/reset-password`, { method: "POST", body: "{}" });
