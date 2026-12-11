@@ -603,7 +603,7 @@ body.customer-inquiries-active > :not(#customer-inquiries-page) { display: none 
 .workspace-content .order-action-options .panel-link { display: block; width: 100%; padding: 8px 4px; white-space: normal; text-align: left; line-height: 1.5; }
 .workspace-content .order-action-options .panel-link:hover { background: #eaecd9; }
 /* Reserve the badge's actual width instead of squeezing it into 27px. */
-#owner-dashboard :is(.waiting-order-row, .stock-watch-row) { grid-template-columns: 25px minmax(0, 1fr) fit-content(40%); align-items: center; column-gap: 12px; }
-#owner-dashboard :is(.waiting-order-row, .stock-watch-row) > div { min-width: 0; overflow-wrap: anywhere; }
-#owner-dashboard :is(.waiting-order-row, .stock-watch-row) > .status-pill { margin: 0; max-width: 100%; justify-self: end; white-space: normal; overflow-wrap: anywhere; }
-#owner-dashboard :is(.waiting-order-row, .stock-watch-row) > .status-pill::before { flex: 0 0 5px; }
+:is(#owner-dashboard .waiting-order-row, #owner-dashboard .stock-watch-row, #dashboard-notifications .stock-alert) { grid-template-columns: 25px minmax(0, 1fr) fit-content(40%); align-items: center; column-gap: 12px; }
+:is(#owner-dashboard .waiting-order-row, #owner-dashboard .stock-watch-row, #dashboard-notifications .stock-alert) > div { min-width: 0; overflow-wrap: anywhere; }
+:is(#owner-dashboard .waiting-order-row, #owner-dashboard .stock-watch-row, #dashboard-notifications .stock-alert) > .status-pill { margin: 0; max-width: 100%; justify-self: end; white-space: normal; overflow-wrap: anywhere; }
+:is(#owner-dashboard .waiting-order-row, #owner-dashboard .stock-watch-row, #dashboard-notifications .stock-alert) > .status-pill::before { flex: 0 0 5px; }
