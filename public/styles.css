@@ -124,6 +124,7 @@ img { display: block; max-width: 100%; }
 .size-chip { min-width: 23px; height: 23px; border: 1px solid transparent; padding: 0 4px; background: transparent; cursor: pointer; font-size: 8px; font-weight: 600; transition: .16s; }
 .size-chip:hover { border-color: #a9aaa3; }
 .size-chip.selected { border-color: var(--ink); color: var(--paper); background: var(--ink); }
+.size-chip.out-of-stock:not(.selected) { color: #8b8d83; text-decoration: line-through; }
 .add-bag-btn { width: 100%; display: flex; align-items: center; gap: 9px; padding: 12px 0 0; border: 0; background: transparent; cursor: pointer; text-align: left; font-size: 8px; font-weight: 800; letter-spacing: .17em; }
 .add-bag-btn > span { width: 18px; height: 18px; display: inline-grid; place-items: center; border: 1px solid #9da096; border-radius: 50%; font-size: 14px; font-weight: 400; line-height: 1; transition: .2s; }
 .add-bag-btn i { margin-left: auto; color: #85877e; font-size: 14px; font-style: normal; transition: transform .2s; }

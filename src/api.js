@@ -992,8 +992,7 @@ async function dispatchApi(request, response, url, pool) {
     return user ? json(response, 200, { user: safeUser(user) }) : fail(response, 401, "Sign in to continue.", "authentication_required");
   }
   if (method === "GET" && route === "/api/products") {
-    const [rows] = await pool.execute("SELECT p.id,p.seller_id sellerId,p.sku,p.name,p.description,p.category,p.color,p.price,p.image,p.sizes,p.colors,p.stock,COALESCE((SELECT ROUND(AVG(r.rating),1) FROM product_reviews r WHERE r.product_id=p.id),0) ratingAverage,(SELECT COUNT(*) FROM product_reviews r WHERE r.product_id=p.id) ratingCount FROM products p WHERE p.active=1 ORDER BY p.created_at,p.id LIMIT 500");
-    return json(response, 200, { products: rows.map((item) => ({ ...item, sellerId: Number(item.sellerId), price: Number(item.price), stock: Number(item.stock), ratingAverage: Number(item.ratingAverage), ratingCount: Number(item.ratingCount), sizes: parsed(item.sizes), colors: parsed(item.colors) })) });
+    return json(response, 200, { products: await productData.loadPublicProducts(pool) });
   }
   const publicReviewsRoute = route.match(/^\/api\/products\/([a-z0-9-]+)\/reviews$/i);
   if (method === "GET" && publicReviewsRoute) {

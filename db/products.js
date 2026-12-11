@@ -57,6 +57,42 @@ async function enrichProducts(pool, products) {
   }
   return products.map(product => ({ ...product, costPrice: Number(product.costPrice), stock: (grouped.get(product.id) || []).reduce((sum,row) => sum + row.stock, 0), variants: grouped.get(product.id) || [], variantCount: (grouped.get(product.id) || []).length, status: product.active ? "Active" : "Inactive" }));
 }
+function jsonArray(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === "string") {
+    try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed : []; }
+    catch { return []; }
+  }
+  return [];
+}
+async function loadPublicProducts(pool) {
+  const [rows] = await pool.execute(
+    "SELECT p.id,p.seller_id sellerId,p.sku,p.name,p.description,p.category,p.color,p.price,p.image,p.sizes,p.colors," +
+    "COALESCE((SELECT ROUND(AVG(r.rating),1) FROM product_reviews r WHERE r.product_id=p.id),0) ratingAverage," +
+    "(SELECT COUNT(*) FROM product_reviews r WHERE r.product_id=p.id) ratingCount " +
+    "FROM products p WHERE p.active=1 ORDER BY p.created_at,p.id LIMIT 500"
+  );
+  const [variantRows] = await pool.execute(
+    "SELECT v.product_id productId,v.color,v.size,v.stock FROM product_variants v " +
+    "JOIN products p ON p.id=v.product_id WHERE v.active=1 AND p.active=1 ORDER BY v.created_at,v.id"
+  );
+  const variantsByProduct = new Map();
+  for (const row of variantRows) {
+    const variants = variantsByProduct.get(row.productId) || [];
+    variants.push({ color: row.color, size: row.size, stock: Math.max(0, Number(row.stock) || 0) });
+    variantsByProduct.set(row.productId, variants);
+  }
+  return rows.map((item) => {
+    const variants = variantsByProduct.get(item.id) || [];
+    return {
+      id: item.id, sellerId: Number(item.sellerId), sku: item.sku, name: item.name,
+      description: item.description, category: item.category, color: item.color,
+      price: Number(item.price), image: item.image, sizes: jsonArray(item.sizes), colors: jsonArray(item.colors),
+      stock: variants.reduce((sum, row) => sum + row.stock, 0), variants,
+      ratingAverage: Number(item.ratingAverage), ratingCount: Number(item.ratingCount)
+    };
+  });
+}
 async function syncProductStock(connection, productId) {
   const [products] = await connection.execute("SELECT colors FROM products WHERE id=?", [productId]);
   const oldColors = products[0]?.colors || [];
@@ -146,4 +182,4 @@ async function saveProduct(pool, user, productId, body) {
     throw error;
   } finally { connection.release(); }
 }
-module.exports = { CATEGORIES, PRODUCT_OPTIONS, normalizeProduct, enrichProducts, adjustVariantStock, returnOrderStock, saveProduct };
+module.exports = { CATEGORIES, PRODUCT_OPTIONS, normalizeProduct, enrichProducts, loadPublicProducts, adjustVariantStock, returnOrderStock, saveProduct };
