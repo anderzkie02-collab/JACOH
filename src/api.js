@@ -272,20 +272,137 @@ const DASHBOARD_PERIODS = [
   { key: "month", label: "Month", startSql: "date_trunc('month',CURRENT_DATE)::date" }
 ];
 
+
+const REPORT_BREAKDOWNS = [
+  { value: "date", label: "Date" }, { value: "product", label: "Product" },
+  { value: "category", label: "Category" }, { value: "payment_method", label: "Payment method" },
+  { value: "channel", label: "Channel (Online/Walk-in)" }, { value: "courier", label: "Courier" },
+  { value: "size", label: "Size" }, { value: "color", label: "Color" }
+];
+const REPORT_GROUP_EXPRESSIONS = {
+  date: { key: "created_at::date::text", label: "to_char(created_at::date,'YYYY-MM-DD')", group: "created_at::date" },
+  product: { key: "product_id", label: "product_name", group: "product_id,product_name" },
+  category: { key: "category", label: "category", group: "category" },
+  payment_method: { key: "payment_method", label: "payment_method", group: "payment_method" },
+  channel: { key: "channel", label: "channel", group: "channel" },
+  courier: { key: "courier", label: "courier", group: "courier" },
+  size: { key: "size", label: "size", group: "size" },
+  color: { key: "color", label: "color", group: "color" }
+};
+function completedSalesCteSql() {
+  return "WITH completed_sale_lines AS (" +
+    " SELECT 'online:'||o.id::text transaction_id,o.created_at,'Online'::text channel,o.payment_method," +
+    " COALESCE(NULLIF(o.courier_name,''),NULLIF(o.logistics_provider,''),'Not recorded') courier," +
+    " oi.product_id::text product_id,oi.item_name product_name,COALESCE(p.category,'Uncategorized') category," +
+    " COALESCE(NULLIF(oi.selected_size,''),'Not recorded') size,COALESCE(NULLIF(oi.selected_color,''),'Not recorded') color," +
+    " oi.quantity::bigint units_sold," +
+    " (CASE WHEN o.subtotal>0 THEN o.total::numeric*oi.unit_price::numeric*oi.quantity/o.subtotal ELSE oi.unit_price::numeric*oi.quantity END) revenue," +
+    " ((oi.unit_price-COALESCE(p.cost_price,0))::numeric*oi.quantity) gross_profit" +
+    " FROM orders o JOIN order_items oi ON oi.order_id=o.id LEFT JOIN products p ON p.id=oi.product_id" +
+    " WHERE o.status='completed'" +
+    " UNION ALL" +
+    " SELECT 'walkin:'||s.id::text transaction_id,s.created_at,'Walk-in'::text channel,s.payment_method,'Not applicable'::text courier," +
+    " i.product_id::text product_id,i.item_name product_name,COALESCE(p.category,'Uncategorized') category," +
+    " COALESCE(NULLIF(i.selected_size,''),'Not recorded') size,COALESCE(NULLIF(i.selected_color,''),'Not recorded') color," +
+    " i.quantity::bigint units_sold," +
+    " (i.line_total::numeric-CASE WHEN s.subtotal>0 THEN s.discount::numeric*i.line_total/s.subtotal ELSE 0 END) revenue," +
+    " ((i.line_total::numeric-CASE WHEN s.subtotal>0 THEN s.discount::numeric*i.line_total/s.subtotal ELSE 0 END)-i.cost_price::numeric*i.quantity) gross_profit" +
+    " FROM walk_in_sales s JOIN walk_in_sale_items i ON i.sale_id=s.id JOIN products p ON p.id=i.product_id" +
+    "), completed_sales AS (" +
+    " SELECT transaction_id,created_at,channel,payment_method,courier,COALESCE(SUM(revenue),0)::numeric revenue," +
+    " COALESCE(SUM(gross_profit),0)::numeric gross_profit,COALESCE(SUM(units_sold),0)::bigint units_sold" +
+    " FROM completed_sale_lines GROUP BY transaction_id,created_at,channel,payment_method,courier)";
+}
+function isValidReportDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) return false;
+  const parts = String(value).split("-").map(Number);
+  if (parts[0] < 1) return false;
+  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  return date.getUTCFullYear() === parts[0] && date.getUTCMonth() === parts[1] - 1 && date.getUTCDate() === parts[2];
+}
+function reportDateInput(value, fallback, label) {
+  if (!value) return fallback;
+  const result = String(value).trim();
+  if (!isValidReportDate(result)) throw Object.assign(new Error("Enter a valid " + label + " date."), { statusCode: 400 });
+  return result;
+}
+async function loadOwnerReportsData(pool, rawFrom, rawTo, rawBreakdown) {
+  const [dateRows] = await pool.execute("SELECT CURRENT_DATE::text today,date_trunc('month',CURRENT_DATE)::date::text month_start");
+  const from = reportDateInput(rawFrom, String(dateRows[0].month_start).slice(0, 10), "from");
+  const to = reportDateInput(rawTo, String(dateRows[0].today).slice(0, 10), "to");
+  if (from > to) throw Object.assign(new Error("The From date must be on or before the To date."), { statusCode: 400 });
+  const breakdown = REPORT_BREAKDOWNS.find(item => item.value === rawBreakdown) || (rawBreakdown ? null : REPORT_BREAKDOWNS[0]);
+  if (!breakdown) throw Object.assign(new Error("Choose a valid report breakdown."), { statusCode: 400 });
+  const salesCte = completedSalesCteSql();
+  const dateWhere = " WHERE created_at>=?::date AND created_at<?::date+INTERVAL '1 day'";
+  const [summaryRows] = await pool.execute(
+    salesCte + " SELECT COUNT(transaction_id)::int completed_sales,COALESCE(SUM(revenue),0)::numeric revenue," +
+    "COALESCE(SUM(gross_profit),0)::numeric gross_profit,COALESCE(SUM(units_sold),0)::bigint units_sold " +
+    "FROM completed_sales" + dateWhere,
+    [from, to]
+  );
+  const group = REPORT_GROUP_EXPRESSIONS[breakdown.value];
+  const [rawBreakdownRows] = await pool.execute(
+    salesCte + " SELECT " + group.key + " AS group_key," + group.label + " AS group_label," +
+    "COALESCE(SUM(units_sold),0)::bigint units_sold,COALESCE(SUM(revenue),0)::numeric revenue," +
+    "COALESCE(SUM(gross_profit),0)::numeric gross_profit FROM completed_sale_lines" + dateWhere +
+    " GROUP BY " + group.group + (breakdown.value === "date" ? " ORDER BY group_key ASC" : " ORDER BY revenue DESC,group_label"),
+    [from, to]
+  );
+  const breakdownRows = rawBreakdownRows.map(row => {
+    let label = String(row.group_label ?? "Not recorded");
+    if (breakdown.value === "payment_method") label = walkInSalesData.PAYMENT_LABELS[label] || label;
+    if (breakdown.value === "courier") label = logisticsName(label) || label;
+    return {
+      key: String(row.group_key ?? ""), label, unitsSold: Number(row.units_sold),
+      revenue: Number(row.revenue), grossProfit: Number(row.gross_profit)
+    };
+  });
+  const [topRows] = await pool.execute(
+    salesCte + " SELECT product_id,product_name,COALESCE(SUM(units_sold),0)::bigint units_sold," +
+    "COALESCE(SUM(revenue),0)::numeric revenue FROM completed_sale_lines" + dateWhere +
+    " GROUP BY product_id,product_name ORDER BY revenue DESC,units_sold DESC,product_name LIMIT 5",
+    [from, to]
+  );
+  const [staffRows] = await pool.execute(
+    "SELECT u.id,u.full_name staff,COUNT(s.id)::int sale_count,COALESCE(SUM(s.total),0)::numeric revenue " +
+    "FROM users u LEFT JOIN walk_in_sales s ON s.recorded_by=u.id AND s.created_at>=?::date AND s.created_at<?::date+INTERVAL '1 day' " +
+    "WHERE u.account_type='seller' GROUP BY u.id ORDER BY sale_count DESC,revenue DESC,u.full_name",
+    [from, to]
+  );
+  const settings = await readStoreSettings(pool);
+  const inventory = await inventoryDataLayer().loadInventory(pool, settings);
+  const inventoryRows = inventory.inventoryVariants || [];
+  const inventoryHealth = inventoryRows.reduce((summary, item) => {
+    summary.totalUnits += Number(item.stock) || 0;
+    if (item.status === "Low Stock") summary.lowStockCount += 1;
+    if (item.status === "Out of Stock") summary.outOfStockCount += 1;
+    return summary;
+  }, { totalUnits: 0, lowStockCount: 0, outOfStockCount: 0 });
+  const summary = summaryRows[0] || {};
+  return {
+    from, to, breakdown: breakdown.value, breakdownLabel: breakdown.label,
+    breakdownOptions: REPORT_BREAKDOWNS,
+    metrics: {
+      revenue: Number(summary.revenue || 0), grossProfit: Number(summary.gross_profit || 0),
+      completedSales: Number(summary.completed_sales || 0), unitsSold: Number(summary.units_sold || 0)
+    },
+    breakdownRows,
+    chartRows: breakdown.value === "date" ? breakdownRows.slice(-14) : breakdownRows.slice(0, 10),
+    topPerformers: topRows.map(row => ({
+      productId: row.product_id, productName: row.product_name,
+      unitsSold: Number(row.units_sold), revenue: Number(row.revenue)
+    })),
+    inventoryHealth, inventoryRows,
+    staffPerformance: staffRows.map(row => ({
+      id: row.id, staff: row.staff, sales: Number(row.sale_count), revenue: Number(row.revenue)
+    }))
+  };
+}
+
 async function loadOwnerDashboardData(pool, selectedPeriod) {
   const period = DASHBOARD_PERIODS.find(item => item.key === selectedPeriod) || DASHBOARD_PERIODS[0];
-  const salesCte = "WITH completed_sales AS (" +
-    " SELECT o.id::text transaction_id,o.created_at,o.total::numeric revenue," +
-    " COALESCE(SUM((oi.unit_price-COALESCE(p.cost_price,0))::numeric*oi.quantity),0) gross_profit," +
-    " COALESCE(SUM(oi.quantity),0)::bigint units_sold" +
-    " FROM orders o JOIN order_items oi ON oi.order_id=o.id LEFT JOIN products p ON p.id=oi.product_id" +
-    " WHERE o.status='completed' GROUP BY o.id,o.created_at,o.total" +
-    " UNION ALL" +
-    " SELECT s.id::text transaction_id,s.created_at,s.total::numeric revenue," +
-    " s.total::numeric-COALESCE(SUM(i.cost_price::numeric*i.quantity),0) gross_profit," +
-    " COALESCE(SUM(i.quantity),0)::bigint units_sold" +
-    " FROM walk_in_sales s LEFT JOIN walk_in_sale_items i ON i.sale_id=s.id" +
-    " GROUP BY s.id,s.created_at,s.total)";
+  const salesCte = completedSalesCteSql();
   const [periodRows] = await pool.execute(
     salesCte + ", period_starts(period_key,start_date) AS (" +
       "SELECT 'today',CURRENT_DATE::date UNION ALL SELECT 'week',date_trunc('week',CURRENT_DATE)::date UNION ALL SELECT 'month',date_trunc('month',CURRENT_DATE)::date) " +
@@ -307,19 +424,14 @@ async function loadOwnerDashboardData(pool, selectedPeriod) {
   );
   const start = period.startSql;
   const [categoryRows] = await pool.execute(
-    "SELECT category,COALESCE(SUM(quantity),0)::bigint units_sold FROM (" +
-      "SELECT COALESCE(p.category,'Uncategorized') category,oi.quantity FROM orders o JOIN order_items oi ON oi.order_id=o.id " +
-      "JOIN products p ON p.id=oi.product_id WHERE o.status='completed' AND o.created_at>=" + start + " " +
-      "UNION ALL SELECT COALESCE(p.category,'Uncategorized'),i.quantity FROM walk_in_sales s " +
-      "JOIN walk_in_sale_items i ON i.sale_id=s.id JOIN products p ON p.id=i.product_id WHERE s.created_at>=" + start +
-    ") sales GROUP BY category ORDER BY units_sold DESC,category"
+    salesCte + " SELECT category,COALESCE(SUM(units_sold),0)::bigint units_sold FROM completed_sale_lines " +
+      "WHERE created_at>=" + start + " AND created_at<CURRENT_DATE+INTERVAL '1 day' " +
+      "GROUP BY category ORDER BY units_sold DESC,category"
   );
   const [productRows] = await pool.execute(
-    "SELECT product_id,name,COALESCE(SUM(quantity),0)::bigint units_sold FROM (" +
-      "SELECT oi.product_id,oi.item_name name,oi.quantity FROM orders o JOIN order_items oi ON oi.order_id=o.id " +
-      "WHERE o.status='completed' AND o.created_at>=" + start + " " +
-      "UNION ALL SELECT i.product_id,i.item_name,i.quantity FROM walk_in_sales s JOIN walk_in_sale_items i ON i.sale_id=s.id WHERE s.created_at>=" + start +
-    ") sold_items GROUP BY product_id,name ORDER BY units_sold DESC,name LIMIT 5"
+    salesCte + " SELECT product_id,product_name name,COALESCE(SUM(units_sold),0)::bigint units_sold FROM completed_sale_lines " +
+      "WHERE created_at>=" + start + " AND created_at<CURRENT_DATE+INTERVAL '1 day' " +
+      "GROUP BY product_id,product_name ORDER BY units_sold DESC,product_name LIMIT 5"
   );
   const [recentRows] = await pool.execute(
     "SELECT id,customer_name,created_at,channel,total,status FROM (" +
@@ -498,6 +610,7 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
     metrics: { grossSales: Number(metricRows[0].gross_sales), orders: Number(metricRows[0].orders), customers: Number(customerRows[0].customers), inquiries: Number(inquiryRows[0].inquiries) },
     ownerDashboard, staffDashboard,
     dashboardPeriodOptions: DASHBOARD_PERIODS.map(({key,label}) => ({value:key,label})),
+    reportBreakdowns: REPORT_BREAKDOWNS,
     dashboardAlerts, inventoryAlertCount: dashboardAlerts.length,
     productOptions: productData.PRODUCT_OPTIONS,
     productCategories: [...new Set([...productData.CATEGORIES, ...cleanProducts.map(p => p.category), ...archivedProducts.map(p => p.category)])].sort(),
@@ -1356,8 +1469,11 @@ async function dispatchApi(request, response, url, pool) {
   }
   if (method === "GET" && route === "/api/inquiries") { const data = await dashboard(pool, user, "all"); return json(response, 200, { inquiries: data.inquiries }); }
   if (method === "GET" && route === "/api/reports") {
-    const data = await dashboard(pool, user, "all");
-    return json(response, 200, { metrics: data.metrics, dailyRevenue: data.dailyRevenue, topProducts: data.topProducts });
+    if (roleOf(user) !== "owner") return fail(response, 403, "Owner access is required.", "forbidden");
+    const report = await loadOwnerReportsData(
+      pool, url.searchParams.get("from"), url.searchParams.get("to"), url.searchParams.get("breakdown")
+    );
+    return json(response, 200, report);
   }
 
   const customerAccountRoute = route.match(/^\/api\/customer-accounts\/(\d+)$/);

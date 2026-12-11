@@ -3,6 +3,9 @@
   const titles = { "/sign-in": "Account access — JACOH Apparel", "/sign-up": "Create account — JACOH Apparel", "/forgot-password": "Reset customer password — JACOH Apparel", "/reset-password": "Choose a new password — JACOH Apparel", "/seller": "Staff Portal — JACOH Apparel", "/staff": "Staff Portal — JACOH Apparel", "/owner": "Admin Portal — JACOH Apparel" };
   const api = window.JacohAPI;
   let dashboardData = null;
+  let ownerReportData = null;
+  let reportRequestSequence = 0;
+  let reportFilters = { from: "", to: "", breakdown: "date" };
   let pendingWalkInSaleDraft = null;
   let olapData = null;
   let transactionScope = null;
@@ -50,7 +53,7 @@
     "stock-records": ["#stock-records"],
     inquiries: ["#inquiries"],
     activity: ["#activity"],
-    reports: ["#reports", "#reports + .quick-panel"],
+    reports: ["#reports"],
     analytics: ["#analytics"],
   };
   const workspaceDescriptions = {
@@ -65,7 +68,7 @@
     "stock-records": "Review inventory receipts and order stock movements.",
     inquiries: "Review customer messages and save a response.",
     activity: "Review the Owner audit trail.",
-    reports: "Review confirmed online and cash-on-delivery order value and product performance.",
+    reports: "Review completed sales, gross profit, inventory health and staff performance."
     analytics: "Explore current transaction totals by date, product, category and seller. The selected Live or Demo view applies.",
   };
   function imageDropField(value) {
@@ -265,22 +268,181 @@
     const iso = parsed.toISOString();
     return withTime ? iso.slice(0, 19).replace("T", " ") : iso.slice(0, 10);
   }
-  function downloadReport() {
-    if (!dashboardData) return notify("Report data is not ready yet.");
-    const data = dashboardData;
-    const rows = [
-      ["JACOH OPERATIONS REPORT"], ["Generated", new Date().toISOString()], ["Scope", data.user.accountType === "owner" ? "Owner / store-wide" : `Staff / ${data.user.name}`], ["Transactions", "All recorded transactions"],
-      [], ["SUMMARY"], ["Metric", "Value"], ["Combined order value (PHP; includes test-mode payments)", data.metrics.grossSales], ["Orders", data.metrics.orders], ["Customers", data.metrics.customers], ["Open inquiries", data.metrics.inquiries],
-      [], ["DAILY ORDER VALUE - LAST 30 DAYS"], ["Date", "Order value (PHP)"], ...data.dailyRevenue.map((item) => [reportDate(item.day), item.revenue]),
-      [], ["TOP PRODUCTS"], ["Product", "Units ordered"], ...data.topProducts.map((item) => [item.name, item.unitsOrdered]),
-      [], ["RECENT ORDERS"], ["Order ID", "Items", "Total due (PHP)", "Status", "Created"], ...data.orders.map((item) => [item.id, item.items, item.total, item.status, reportDate(item.created_at, true)])
-    ];
-    const csv = "\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a"); link.href = url; link.download = `jacoh-${data.user.accountType}-all-transactions-report-${new Date().toISOString().slice(0, 10)}.csv`; link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    notify("Your account-scoped CSV report has been downloaded.");
+  function reportBreakdownTable(rows) {
+    if (!rows.length) return '<tr><td colspan="4" class="empty-table">No rows for this selection.</td></tr>';
+    return rows.map(row => '<tr><td>' + esc(row.label) + '</td><td>' + esc(Number(row.unitsSold) || 0) +
+      '</td><td>' + esc(money(row.revenue)) + '</td><td>' + esc(money(row.grossProfit)) + '</td></tr>').join("");
   }
+  function reportMetricCards(data) {
+    if (!data?.metrics) return '<p class="empty-table">Loading report data…</p>';
+    const metrics = data.metrics;
+    return '<div class="metric-grid">' +
+      statCard("SALES REVENUE", money(metrics.revenue), "Completed online and walk-in sales", "₱") +
+      statCard("GROSS PROFIT", money(metrics.grossProfit), "Selling price less item cost", "↗") +
+      statCard("COMPLETED SALES", Number(metrics.completedSales) || 0, "Delivered orders and walk-in sales", "▤") +
+      statCard("UNITS SOLD", Number(metrics.unitsSold) || 0, "Units in completed sales", "⬡") +
+      '</div>';
+  }
+  function reportChart(rows, breakdownLabel) {
+    if (!rows.length) return '<p class="empty-table">No sales rows for this selection.</p>';
+    const maximum = Math.max(1, ...rows.map(row => Number(row.revenue) || 0));
+    return '<div class="sales-chart" role="img" aria-label="' + esc("Sales revenue by " + breakdownLabel) +
+      '" style="grid-template-columns:repeat(' + rows.length + ',minmax(20px,1fr))">' +
+      rows.map(row => '<div class="chart-column" title="' + esc(row.label + " · " + money(row.revenue)) +
+        '"><span style="height:' + Math.max(2, (Number(row.revenue) || 0) / maximum * 100) +
+        '%"></span><small>' + esc(String(row.label)) + '</small></div>').join("") + '</div>';
+  }
+  function reportTopPerformers(rows) {
+    if (!rows.length) return '<p class="empty-table">Top performers appear after completed sales.</p>';
+    return rows.map((row, index) => '<div class="stock-alert"><span class="alert-number">' +
+      String(index + 1).padStart(2, "0") + '</span><div><strong>' + esc(row.productName) +
+      '</strong><small>' + esc(Number(row.unitsSold) || 0) + ' units · ' + esc(money(row.revenue)) + '</small></div></div>').join("");
+  }
+  function reportInventoryRows(rows) {
+    if (!rows.length) return '<tr><td colspan="5" class="empty-table">No active inventory variants.</td></tr>';
+    return rows.map(row => '<tr><td>' + esc(row.productName) + '</td><td>' + esc(row.sku) + '</td><td>' +
+      esc(row.size) + ' / ' + esc(row.color) + '</td><td>' + esc(Number(row.stock) || 0) + '</td><td>' +
+      esc(row.status) + '</td></tr>').join("");
+  }
+  function reportStaffRows(rows) {
+    if (!rows.length) return '<tr><td colspan="3" class="empty-table">No staff sales recorded for this period.</td></tr>';
+    return rows.map(row => '<tr><td>' + esc(row.staff) + '</td><td>' + esc(Number(row.sales) || 0) +
+      '</td><td>' + esc(money(row.revenue)) + '</td></tr>').join("");
+  }
+  function reportsPanelMarkup(data) {
+    const current = data || {};
+    const breakdownOptions = current.breakdownOptions || dashboardData?.reportBreakdowns || [];
+    const from = current.from || reportFilters.from || "";
+    const to = current.to || reportFilters.to || "";
+    const breakdown = current.breakdown || reportFilters.breakdown || "date";
+    const health = current.inventoryHealth || null;
+    return '<section class="dashboard-panel sales-panel">' +
+      '<div class="panel-heading"><div><div class="eyebrow">OWNER / SALES REPORT</div><h2>Completed sales</h2></div>' +
+      '<div><button type="button" class="panel-link" data-action="print-report">PRINT ↗</button> ' +
+      '<button type="button" class="panel-link" data-action="download-report">EXPORT CSV ↗</button></div></div>' +
+      '<div class="product-catalog-filters">' +
+      formField("reportFrom", "FROM", { type: "date", value: from, required: false }) +
+      formField("reportTo", "TO", { type: "date", value: to, required: false }) +
+      selectField("reportBreakdown", "BREAKDOWN", breakdownOptions, breakdown, true) + '</div>' +
+      reportMetricCards(current) +
+      '<div class="panel-footnote">' + (current.from && current.to ? esc(date(current.from) + " – " + date(current.to)) : "Choose a date range to load the Owner report.") + '</div>' +
+      '</section>' +
+      '<div class="dashboard-grid dashboard-grid-secondary">' +
+      '<section class="dashboard-panel sales-panel"><div class="panel-heading"><div><div class="eyebrow">SALES BY BREAKDOWN</div><h2>' +
+      esc(current.breakdownLabel || "Date") + '</h2></div></div>' +
+      reportChart(current.chartRows || [], current.breakdownLabel || "date") + '</section>' +
+      '<section class="dashboard-panel quick-panel"><div class="panel-heading"><div><div class="eyebrow">TOP PERFORMERS</div><h2>By sales revenue</h2></div></div>' +
+      reportTopPerformers(current.topPerformers || []) + '</section></div>' +
+      '<section class="dashboard-panel table-panel"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">SALES BREAKDOWN</div><h2>Units, revenue and gross profit</h2></div></div>' +
+      '<div class="table-scroll"><table><thead><tr><th>GROUP</th><th>UNITS SOLD</th><th>REVENUE</th><th>GROSS PROFIT</th></tr></thead><tbody>' +
+      reportBreakdownTable(current.breakdownRows || []) + '</tbody></table></div></section>' +
+      '<section class="dashboard-panel table-panel"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">INVENTORY HEALTH</div><h2>Current stock position</h2></div>' +
+      '<button type="button" class="panel-link" data-action="export-inventory-report">EXPORT INVENTORY CSV ↗</button></div>' +
+      (health ? '<div class="metric-grid">' + statCard("TOTAL UNITS IN STOCK", Number(health.totalUnits) || 0, "Active product variants", "⬡") +
+      statCard("LOW-STOCK VARIANTS", Number(health.lowStockCount) || 0, "At or below the Store Settings threshold", "↓") +
+      statCard("OUT-OF-STOCK VARIANTS", Number(health.outOfStockCount) || 0, "Active variants with no units", "×") + '</div>' : '<p class="empty-table">Loading inventory health…</p>') +
+      '<div class="table-scroll"><table><thead><tr><th>PRODUCT</th><th>SKU</th><th>SIZE / COLOR</th><th>UNITS</th><th>STATUS</th></tr></thead><tbody>' +
+      reportInventoryRows(current.inventoryRows || []) + '</tbody></table></div></section>' +
+      '<section class="dashboard-panel table-panel"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">STAFF PERFORMANCE</div><h2>Walk-in sales by staff member</h2></div></div>' +
+      '<div class="table-scroll"><table><thead><tr><th>STAFF</th><th>SALES COUNT</th><th>WALK-IN REVENUE</th></tr></thead><tbody>' +
+      reportStaffRows(current.staffPerformance || []) + '</tbody></table></div></section>';
+  }
+  async function loadOwnerReport() {
+    if (dashboardData?.access.role !== "owner" || root.dataset.activeWorkspacePanel !== "reports") return;
+    const panel = root.querySelector("#reports");
+    const fromField = panel?.querySelector('[name="reportFrom"]');
+    const toField = panel?.querySelector('[name="reportTo"]');
+    const breakdownField = panel?.querySelector('[name="reportBreakdown"]');
+    if (fromField) reportFilters.from = fromField.value;
+    if (toField) reportFilters.to = toField.value;
+    if (breakdownField) reportFilters.breakdown = breakdownField.value || "date";
+    const sequence = ++reportRequestSequence;
+    const query = new URLSearchParams({ from: reportFilters.from, to: reportFilters.to, breakdown: reportFilters.breakdown });
+    try {
+      const data = await api.request("/api/reports?" + query.toString());
+      if (sequence !== reportRequestSequence) return;
+      ownerReportData = data;
+      reportFilters = { from: data.from, to: data.to, breakdown: data.breakdown };
+      const currentPanel = root.querySelector("#reports");
+      if (currentPanel) currentPanel.innerHTML = reportsPanelMarkup(data);
+    } catch (error) {
+      if (sequence === reportRequestSequence) notify(error.message, "workspace-message");
+    }
+  }
+  function downloadReport() {
+    const data = ownerReportData;
+    if (!data) return notify("Report data is not ready yet.", "workspace-message");
+    const rows = data.breakdownRows || [];
+    if (!rows.length) return notify("No rows to export for this selection.", "workspace-message");
+    const csvRows = [
+      ["Group", "Units sold", "Revenue (PHP)", "Gross profit (PHP)"],
+      ...rows.map(row => [row.label, row.unitsSold, row.revenue, row.grossProfit])
+    ];
+    const csv = "\uFEFF" + csvRows.map(row => row.map(csvCell).join(",")).join("\r\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "jacoh-sales-report-" + data.from + "-to-" + data.to + "-" + data.breakdown + ".csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    notify("The selected sales breakdown CSV has been downloaded.", "workspace-message");
+  }
+  function downloadInventoryReport() {
+    const rows = ownerReportData?.inventoryRows || [];
+    const csvRows = [
+      ["Product", "SKU", "Category", "Size", "Color", "Units in stock", "Status"],
+      ...rows.map(row => [row.productName, row.sku, row.category, row.size, row.color, row.stock, row.status])
+    ];
+    const csv = "\uFEFF" + csvRows.map(row => row.map(csvCell).join(",")).join("\r\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "jacoh-inventory-health-" + new Date().toISOString().slice(0, 10) + ".csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    notify("The current inventory CSV has been downloaded.", "workspace-message");
+  }
+  function printOwnerReport() {
+    const data = ownerReportData;
+    if (!data) return notify("Report data is not ready yet.", "workspace-message");
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) return notify("Allow pop-ups to print this report.", "workspace-message");
+    const summary = data.metrics || {};
+    const breakdownRows = (data.breakdownRows || []).map(row => '<tr><td>' + esc(row.label) + '</td><td>' +
+      esc(Number(row.unitsSold) || 0) + '</td><td>' + esc(money(row.revenue)) + '</td><td>' +
+      esc(money(row.grossProfit)) + '</td></tr>').join("") || '<tr><td colspan="4">No rows for this selection.</td></tr>';
+    const staffRows = (data.staffPerformance || []).map(row => '<tr><td>' + esc(row.staff) + '</td><td>' +
+      esc(Number(row.sales) || 0) + '</td><td>' + esc(money(row.revenue)) + '</td></tr>').join("");
+    const performerRows = (data.topPerformers || []).map(row => '<tr><td>' + esc(row.productName) + '</td><td>' +
+      esc(Number(row.unitsSold) || 0) + '</td><td>' + esc(money(row.revenue)) + '</td></tr>').join("");
+    const inventoryRows = (data.inventoryRows || []).map(row => '<tr><td>' + esc(row.productName) + '</td><td>' +
+      esc(row.sku) + '</td><td>' + esc(row.size) + ' / ' + esc(row.color) + '</td><td>' +
+      esc(Number(row.stock) || 0) + '</td><td>' + esc(row.status) + '</td></tr>').join("");
+    const inventoryHealth = data.inventoryHealth || {};
+    const html = '<!doctype html><html><head><meta charset="utf-8"><title>JACOH Sales Report</title>' +
+      '<style>@page{size:A4;margin:16mm}body{font:14px Arial,sans-serif;color:#111;margin:0}h1{font-size:22px;margin:0 0 8px}h2{font-size:15px;margin:24px 0 8px}p{color:#555}table{width:100%;border-collapse:collapse;margin:10px 0 22px}th,td{padding:7px;border:1px solid #ccc;text-align:left}th{background:#eee}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.metric{border:1px solid #ccc;padding:10px}.metric strong{display:block;margin-top:5px}</style>' +
+      '</head><body><main><h1>JACOH Sales Report</h1><p>' + esc(date(data.from)) + ' – ' + esc(date(data.to)) +
+      ' · ' + esc(data.breakdownLabel) + '</p><div class="metrics"><div class="metric">Sales revenue<strong>' + esc(money(summary.revenue)) +
+      '</strong></div><div class="metric">Gross profit<strong>' + esc(money(summary.grossProfit)) +
+      '</strong></div><div class="metric">Completed sales<strong>' + esc(Number(summary.completedSales) || 0) +
+      '</strong></div><div class="metric">Units sold<strong>' + esc(Number(summary.unitsSold) || 0) +
+      '</strong></div></div><h2>Sales breakdown</h2><table><thead><tr><th>Group</th><th>Units sold</th><th>Revenue</th><th>Gross profit</th></tr></thead><tbody>' +
+      breakdownRows + '</tbody></table><h2>Staff performance</h2><table><thead><tr><th>Staff</th><th>Sales count</th><th>Walk-in revenue</th></tr></thead><tbody>' +
+      (staffRows || '<tr><td colspan="3">No staff sales recorded for this period.</td></tr>') +
+      '</tbody></table><h2>Top performers</h2><table><thead><tr><th>Product</th><th>Units sold</th><th>Revenue</th></tr></thead><tbody>' +
+      (performerRows || '<tr><td colspan="3">No top performers for this period.</td></tr>') +
+      '</tbody></table><h2>Inventory health</h2><p>Total units: ' + esc(Number(inventoryHealth.totalUnits) || 0) +
+      ' · Low-stock variants: ' + esc(Number(inventoryHealth.lowStockCount) || 0) +
+      ' · Out-of-stock variants: ' + esc(Number(inventoryHealth.outOfStockCount) || 0) +
+      '</p><table><thead><tr><th>Product</th><th>SKU</th><th>Size / color</th><th>Units</th><th>Status</th></tr></thead><tbody>' +
+      (inventoryRows || '<tr><td colspan="5">No active inventory variants.</td></tr>') +
+      '</tbody></table></main></body></html>';
+    printWindow.onload = () => { printWindow.focus(); printWindow.print(); };
+    printWindow.document.open();
+    printWindow.document.write(html);
+    printWindow.document.close();
+  }
+
   function renderOlap(data) {
     const panel = root.querySelector("#analytics");
     if (!panel) return;
@@ -381,6 +543,7 @@
     }
     if (panelId === "products") applyProductFilters();
     if (denied) notify("Access denied", "workspace-message");
+    if (panelId === "reports" && root.dataset.workspaceRole === "owner") void loadOwnerReport();
     if (panelId === "analytics" && root.dataset.workspaceRole === "owner" && root.dataset.olapInitialized !== "true") {
       root.dataset.olapInitialized = "true";
       void loadOlap(true);
@@ -1202,7 +1365,7 @@ function dashboardSalesChart(values, periodLabel) {
     return `<div class="workspace-layout"><aside class="workspace-sidebar">${logo()}<div class="workspace-role-label">${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}<span class="preview-tag">LIVE</span></div><div class="workspace-nav-label">${isOwner?"ADMIN TOOLS":"STAFF TOOLS"}</div><nav class="workspace-nav" aria-label="${isOwner?"Admin":"Staff"} navigation">${navLinks}</nav><div class="sidebar-spacer"></div><div class="workspace-help"><span>J</span><div><strong>${esc(data.user.name)}</strong><small>${esc(data.user.email)}</small></div><b>↗</b></div><button class="sidebar-store-link" type="button" data-action="logout">← SIGN OUT</button></aside>
       <div class="workspace-main"><header class="workspace-topbar"><div class="workspace-crumb"><span>JACOH /</span> ${isOwner?"ADMIN PORTAL":"STAFF PORTAL"}</div><div class="workspace-top-actions"><div class="table-tools"><input type="search" data-global-search placeholder="${isOwner?"Search products, orders, customers":"Search products and orders"}" aria-label="Global search" /></div><button class="workspace-account-link" type="button" data-action="toggle-notifications" aria-label="Stock notifications" aria-expanded="false" title="Low-stock and out-of-stock notifications">ALERTS ${hasUnreadAlerts(data) ? '<span class="sample-data-label" data-alert-unread-dot aria-label="Unread alerts"><i></i></span>' : ""}</button><span class="sample-data-label"><i></i> LIVE DATABASE CONNECTION</span><button class="workspace-account-link" type="button" data-action="change-password">PASSWORD</button><button class="workspace-avatar" type="button" data-action="profile" aria-label="My profile" title="My profile">${esc(data.user.name.split(/\s+/).map((x)=>x[0]).join("").slice(0,2).toUpperCase())}</button></div></header>
       <main class="workspace-content"><div class="workspace-heading" id="overview"><div><div class="portal-kicker"><span></span> JACOH APPAREL — ${isOwner?"OWNER":"STAFF"}</div><h1>${isOwner?"DASHBOARD":"TODAY'S WORK"}</h1><p>${isOwner?"Your store activity at a glance.":esc(data.user.name)+" · today's staff work."}</p></div><button class="workspace-primary" type="button" data-action="jump-orders">VIEW ORDERS <span>↗</span></button></div><div class="transaction-sync-tools"><button class="panel-link" type="button" data-action="refresh-dashboard">REFRESH ↻</button><span data-sync-status role="status">Updated ${esc(dateTime(data.generatedAt))} · auto refresh every 15 seconds</span></div><div id="workspace-message" class="portal-message" role="status" aria-live="polite"></div><div id="workspace-form-slot" class="workspace-form-slot" hidden></div>${dashboardNotificationMarkup(data)}<section id="global-search-results" class="dashboard-panel quick-panel" hidden></section>${isOwner ? ownerDashboardMarkup(data) : staffDashboardMarkup(data)}
-      ${isOwner ? `<div class="dashboard-grid dashboard-grid-main"><section class="dashboard-panel sales-panel" id="reports"><div class="panel-heading"><div><div class="eyebrow">ORDER VALUE OVERVIEW</div><h2>All payment activity</h2></div><button type="button" class="panel-link" data-action="download-report">DOWNLOAD CSV ↗</button></div><div class="sales-total"><strong>${money(metric.grossSales)}</strong></div>${chartMarkup(data.dailyRevenue)}<div class="chart-foot"><span>LAST 30 DAYS AVAILABLE IN CSV</span><span>ALL RECORDED TRANSACTIONS</span><span>PHP</span></div></section><section class="dashboard-panel quick-panel"><div class="panel-heading"><div><div class="eyebrow">TOP ORDERED PRODUCTS</div><h2>By order quantity</h2></div><a href="#orders" class="panel-link">VIEW ORDERS ↗</a></div>${topProducts}</section></div>` : ""}
+      ${isOwner ? `<div class="dashboard-grid dashboard-grid-main" id="reports">${reportsPanelMarkup(ownerReportData)}</div>` : ""}
       ${salesPanel(data)}
       <section class="dashboard-panel table-panel" id="orders">
       <div class="panel-heading panel-heading-table"><div><div class="eyebrow">${isOwner?"ADMIN / ONLINE ORDERS":"STAFF / ONLINE ORDERS"}</div><h2>ONLINE ORDERS</h2></div></div>
@@ -1639,7 +1802,9 @@ function dashboardSalesChart(values, periodLabel) {
         if (!navigator.clipboard?.writeText) return notify("Clipboard access is unavailable. Copy the details from this one-time card.", "workspace-message");
         await navigator.clipboard.writeText(text); notify("One-time account details copied.", "workspace-message"); return;
       }
-      if (action === "download-report") { await refreshDashboard(); downloadReport(); return; }
+      if (action === "download-report") { downloadReport(); return; }
+      if (action === "export-inventory-report") { downloadInventoryReport(); return; }
+      if (action === "print-report") { printOwnerReport(); return; }
       if (action === "refresh-olap") { await loadOlap(true); return; }
       if (action === "download-olap-report") { downloadOlapReport(); return; }
       if (action === "restock-pick" || action === "restock" || action === "add-inventory-receipt") { openStockForm(button.dataset.id || ""); return; }
@@ -1692,6 +1857,7 @@ function dashboardSalesChart(values, periodLabel) {
     if (event.target.closest("#inventory")) applyInventoryFilters();
     if (event.target.closest("#customers")) applyWorkspaceFilters();
     if (event.target.closest("#sales")) applyWalkInSaleFilters();
+    if (event.target.matches('[name="reportFrom"],[name="reportTo"],[name="reportBreakdown"]')) void loadOwnerReport();
     const saleForm = event.target.closest('[data-workspace-form="walk-in-sale"]');
     if (saleForm) updateWalkInSaleTotals(saleForm);
     const suspensionType = event.target.closest('[name="suspensionType"]');
