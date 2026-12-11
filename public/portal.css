@@ -590,3 +590,7 @@ body.customer-inquiries-active > :not(#customer-inquiries-page) { display: none 
 @container portal-table (max-width: 420px) {
   .workspace-content .portal-fit-table tbody tr { grid-template-columns: minmax(0, 1fr); }
 }
+
+.workspace-content .sales-chart:not(#analytics *) { min-width: 0; column-gap: clamp(1px, .5vw, 8px); }
+.workspace-content .chart-column:not(#analytics *) { min-width: 0; }
+.workspace-content .chart-column small:not(#analytics *) { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
