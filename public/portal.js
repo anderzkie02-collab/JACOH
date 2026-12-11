@@ -520,6 +520,7 @@
     const managedNodes = new Set(Object.values(workspaceTargets).flat().flatMap((selector) => [...root.querySelectorAll(selector)]));
     managedNodes.forEach((node) => { node.hidden = !visibleNodes.has(node); });
     root.querySelectorAll(".dashboard-grid").forEach((grid) => {
+      if (managedNodes.has(grid)) return;
       grid.hidden = !grid.querySelector(".dashboard-panel:not([hidden])");
     });
 
