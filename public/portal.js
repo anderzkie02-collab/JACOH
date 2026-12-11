@@ -19,6 +19,8 @@
   } catch { /* Keep the server default when local storage is unavailable. */ }
   let dashboardSequence = 0;
   let dashboardRequests = 0;
+  let dashboardChangeCheckInFlight = false;
+  let dashboardPeriodSequence = 0;
   let workspaceNavigationSequence = 0;
   let olapSequence = 0;
   let dashboardPeriod = "today";
@@ -1647,6 +1649,7 @@ function dashboardSalesChart(values, periodLabel) {
     const openForm = root.querySelector("#workspace-form-slot");
     if (background && (document.hidden || dashboardRequests || root.dataset.activeWorkspacePanel === "store-settings" || (openForm && !openForm.hidden) || root.querySelector("input:focus,select:focus,textarea:focus"))) return;
     const version = ++dashboardSequence;
+    ++dashboardPeriodSequence;
     const navigationVersion = workspaceNavigationSequence;
     dashboardRequests++;
     const syncStatus = root.querySelector("[data-sync-status]");
@@ -1742,6 +1745,56 @@ function dashboardSalesChart(values, periodLabel) {
       if (sync) sync.textContent = "Automatic update failed. Retrying.";
       if (!background) throw error;
     } finally { dashboardRequests--; }
+  }
+
+  async function refreshOwnerDashboardPeriod(period) {
+    if (dashboardData?.access.role !== "owner" || !(dashboardData.dashboardPeriodOptions || []).some(option => option.value === period)) return;
+    const sequence = ++dashboardPeriodSequence;
+    const previousPeriod = dashboardPeriod;
+    dashboardPeriod = period;
+    const updateSelection = (value) => root.querySelectorAll("[data-dashboard-period]").forEach((button) => {
+      const active = button.dataset.dashboardPeriod === value;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+    updateSelection(period);
+    const status = root.querySelector("[data-sync-status]");
+    if (status) status.textContent = "Updating dashboard…";
+    dashboardRequests++;
+    try {
+      const result = await api.request("/api/dashboard/period?period=" + encodeURIComponent(period));
+      if (sequence !== dashboardPeriodSequence || dashboardPeriod !== period) return;
+      dashboardData.ownerDashboard = { ...(dashboardData.ownerDashboard || {}), ...result.ownerDashboard };
+      dashboardData.generatedAt = result.generatedAt || dashboardData.generatedAt;
+      const panel = root.querySelector("#owner-dashboard");
+      if (panel) panel.outerHTML = ownerDashboardMarkup(dashboardData);
+      const updatedStatus = root.querySelector("[data-sync-status]");
+      if (updatedStatus) updatedStatus.textContent = "Updated " + dateTime(dashboardData.generatedAt);
+    } catch (error) {
+      if (sequence === dashboardPeriodSequence) {
+        dashboardPeriod = previousPeriod;
+        updateSelection(previousPeriod);
+        const sync = root.querySelector("[data-sync-status]");
+        if (sync) sync.textContent = "Dashboard update failed. Retrying automatically.";
+        notify(error.message, "workspace-message");
+      }
+    } finally { dashboardRequests--; }
+  }
+
+  async function checkDashboardChanges() {
+    const openForm = root.querySelector("#workspace-form-slot");
+    if (!dashboardData || dashboardChangeCheckInFlight || document.hidden || dashboardRequests ||
+      root.dataset.activeWorkspacePanel === "store-settings" || (openForm && !openForm.hidden) ||
+      root.querySelector("input:focus,select:focus,textarea:focus")) return;
+    dashboardChangeCheckInFlight = true;
+    try {
+      const result = await api.request("/api/dashboard/changes");
+      if (dashboardData && result.version !== dashboardData.syncVersion) {
+        await refreshDashboard(null, null, { background: true });
+      }
+    } catch (error) {
+      if (error.status === 401) window.location.replace("/sign-in");
+    } finally { dashboardChangeCheckInFlight = false; }
   }
 
   root.addEventListener("submit", async (event) => {
@@ -1917,24 +1970,8 @@ function dashboardSalesChart(values, periodLabel) {
     const periodButton = event.target.closest("[data-dashboard-period]");
     if (periodButton) {
       if (dashboardData?.access.role !== "owner") return;
-      const previousPeriod = dashboardPeriod;
       const selectedPeriod = periodButton.dataset.dashboardPeriod || "today";
-      dashboardPeriod = selectedPeriod;
-      const updatePeriodSelection = (value) => root.querySelectorAll("[data-dashboard-period]").forEach((button) => {
-        const active = button.dataset.dashboardPeriod === value;
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-pressed", String(active));
-      });
-      updatePeriodSelection(selectedPeriod);
-      try {
-        await refreshDashboard(null, "overview");
-      } catch (error) {
-        if (dashboardPeriod === selectedPeriod) {
-          dashboardPeriod = previousPeriod;
-          updatePeriodSelection(previousPeriod);
-          notify(error.message, "workspace-message");
-        }
-      }
+      await refreshOwnerDashboardPeriod(selectedPeriod);
       return;
     }
     const button = event.target.closest("[data-action]"); if (!button) return;
@@ -2186,10 +2223,10 @@ function dashboardSalesChart(values, periodLabel) {
     if (saleForm) updateWalkInSaleTotals(saleForm);
     if (event.target.closest("#sales")) applyWalkInSaleFilters();
   });
-  setInterval(() => { void refreshDashboard(null, null, { background: true }); }, 15000);
-  window.addEventListener("focus", () => { void refreshDashboard(null, null, { background: true }); });
+  setInterval(() => { void checkDashboardChanges(); }, 5000);
+  window.addEventListener("focus", () => { void checkDashboardChanges(); });
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) void refreshDashboard(null, null, { background: true });
+    if (!document.hidden) void checkDashboardChanges();
   });
   window.addEventListener("hashchange", () => { if (dashboardData) selectWorkspacePanel(location.hash.slice(1) || "overview"); });
   window.addEventListener("popstate", route);
