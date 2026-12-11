@@ -184,8 +184,9 @@ function pruneCart() {
   for (const item of state.cart) {
     const product = products.find((entry) => entry.id === item.id);
     if (!product) continue;
-    const already = kept.filter((line) => line.id === item.id).reduce((sum, line) => sum + line.quantity, 0);
-    const quantity = Math.min(item.quantity, Math.max(0, product.stock - already));
+    const already = kept.filter((line) => line.id === item.id && line.color === item.color && line.size === item.size).reduce((sum, line) => sum + line.quantity, 0);
+    const available = stockForVariant(product, item.color, item.size);
+    const quantity = Math.min(item.quantity, Math.max(0, available - already));
     if (quantity > 0) kept.push({ ...item, quantity });
   }
   state.cart = kept;
@@ -288,10 +289,69 @@ function renderColorOptions(product, scope) {
     <button class="color-swatch ${selectedColor === color.name ? "selected" : ""}" type="button" data-action="color" data-scope="${scope}" data-product="${product.id}" data-color="${escapeHTML(color.name)}" aria-label="Color ${escapeHTML(color.name)}" title="${escapeHTML(color.name)}" aria-pressed="${selectedColor === color.name}" style="--swatch:${color.hex}"></button>`).join("")}</div>`;
 }
 
+function stockForVariant(product, color, size) {
+  if (!Array.isArray(product?.variants)) return Math.max(0, Number(product?.stock) || 0);
+  const colorKey = String(color || "").trim().toLowerCase();
+  const sizeKey = String(size || "").trim().toLowerCase();
+  const variant = product.variants.find((item) =>
+    String(item.color || "").trim().toLowerCase() === colorKey &&
+    String(item.size || "").trim().toLowerCase() === sizeKey
+  );
+  return Math.max(0, Number(variant?.stock) || 0);
+}
+function selectedStock(product) {
+  const selection = state.selections[product.id] || {};
+  return selection.size ? stockForVariant(product, selection.color, selection.size) : Math.max(0, Number(product.stock) || 0);
+}
+function selectedVariantOutOfStock(product) {
+  if (!product || Number(product.stock) < 1) return true;
+  const selection = state.selections[product.id] || {};
+  return Boolean(selection.size) && stockForVariant(product, selection.color, selection.size) < 1;
+}
+function updateVariantAvailability(card, product) {
+  if (!card || !product) return;
+  const selection = state.selections[product.id] || {};
+  card.querySelectorAll('[data-action="size"]').forEach((chip) => {
+    const unavailable = stockForVariant(product, selection.color, chip.dataset.size) < 1;
+    chip.classList.toggle("out-of-stock", unavailable);
+    if (unavailable) {
+      chip.title = "Out of Stock";
+      chip.setAttribute("aria-label", chip.dataset.size + " — Out of Stock");
+    } else {
+      chip.removeAttribute("title");
+      chip.removeAttribute("aria-label");
+    }
+  });
+  const stockCount = selectedStock(product);
+  const imageButton = card.querySelector(".product-image-button");
+  if (imageButton) {
+    let flag = imageButton.querySelector(".stock-flag");
+    const text = stockCount < 4 ? (stockCount ? "ONLY " + stockCount + " LEFT" : "OUT OF STOCK") : "";
+    if (text && flag) flag.textContent = text;
+    else if (text) {
+      flag = document.createElement("span");
+      flag.className = "stock-flag";
+      flag.textContent = text;
+      imageButton.insertBefore(flag, imageButton.querySelector(".quick-view-label"));
+    } else flag?.remove();
+  }
+  const button = card.querySelector('[data-action="add"]');
+  if (!button) return;
+  const outOfStock = selectedVariantOutOfStock(product);
+  const label = !state.catalogReady ? "LOADING" : outOfStock ? "OUT OF STOCK" : "ADD TO BAG";
+  button.disabled = !state.catalogReady || outOfStock;
+  button.innerHTML = button.dataset.scope === "quick"
+    ? `${label} <span>↗</span>`
+    : `<span>+</span> ${label} <i>↗</i>`;
+}
 function renderSizes(product, scope) {
   const selectedSize = state.selections[product.id]?.size || "";
-  return `<div class="size-options" role="group" aria-label="Choose a size">${product.sizes.map((size) => `
-    <button class="size-chip ${selectedSize === size ? "selected" : ""}" type="button" data-action="size" data-scope="${scope}" data-product="${product.id}" data-size="${escapeHTML(size)}" aria-pressed="${selectedSize === size}">${escapeHTML(size === "One Size" ? "ONE" : size)}</button>`).join("")}</div>`;
+  const selectedColor = state.selections[product.id]?.color || product.color;
+  return `<div class="size-options" role="group" aria-label="Choose a size">${product.sizes.map((size) => {
+    const unavailable = stockForVariant(product, selectedColor, size) < 1;
+    return `
+    <button class="size-chip ${selectedSize === size ? "selected" : ""}${unavailable ? " out-of-stock" : ""}" type="button" data-action="size" data-scope="${scope}" data-product="${product.id}" data-size="${escapeHTML(size)}" aria-pressed="${selectedSize === size}" ${unavailable ? `title="Out of Stock" aria-label="${escapeHTML(size)} — Out of Stock"` : ""}>${escapeHTML(size === "One Size" ? "ONE" : size)}</button>`;
+  }).join("")}</div>`;
 }
 
 function starsHTML(value) {
@@ -318,7 +378,10 @@ async function loadQuickReviews(productId) {
 
 function renderProductCard(product) {
   const selectedColor = state.selections[product.id]?.color || product.color;
-  const stock = product.stock < 4 ? `<span class="stock-flag">${product.stock ? `ONLY ${product.stock} LEFT` : "SOLD OUT"}</span>` : "";
+  const stockCount = selectedStock(product);
+  const stock = stockCount < 4 ? `<span class="stock-flag">${stockCount ? `ONLY ${stockCount} LEFT` : "OUT OF STOCK"}</span>` : "";
+  const outOfStock = selectedVariantOutOfStock(product);
+  const addLabel = !state.catalogReady ? "LOADING" : outOfStock ? "OUT OF STOCK" : "ADD TO BAG";
   return `<article class="product-card" data-product-id="${product.id}">
     <div class="product-image-wrap">
       <button class="product-image-button" type="button" data-action="details" data-product="${product.id}" aria-label="View ${escapeHTML(product.name)} details">
@@ -334,7 +397,7 @@ function renderProductCard(product) {
     <div class="product-options">
       <div class="option-row"><span class="option-label color-label">COLOR — ${escapeHTML(selectedColor.toUpperCase())}</span>${renderColorOptions(product, "card")}</div>
       <div class="option-row"><span class="option-label">SIZE</span>${renderSizes(product, "card")}</div>
-      <button class="add-bag-btn" type="button" data-action="add" data-scope="card" data-product="${product.id}" ${!state.catalogReady || product.stock < 1 ? "disabled" : ""}><span>+</span> ${!state.catalogReady ? "LOADING" : product.stock < 1 ? "SOLD OUT" : "ADD TO BAG"} <i>↗</i></button>
+      <button class="add-bag-btn" type="button" data-action="add" data-scope="card" data-product="${product.id}" ${!state.catalogReady || outOfStock ? "disabled" : ""}><span>+</span> ${addLabel} <i>↗</i></button>
     </div>
   </article>`;
 }
@@ -386,7 +449,13 @@ async function loadCatalog() {
   try {
     const result = await window.JacohAPI.request("/api/products");
     if (!Array.isArray(result.products)) return;
-    products = result.products.map((product) => ({ ...product, sellerId: Number(product.sellerId), price: Number(product.price), stock: Number(product.stock) }));
+    products = result.products.map((product) => ({
+      ...product,
+      sellerId: Number(product.sellerId),
+      price: Number(product.price),
+      stock: Number(product.stock),
+      variants: Array.isArray(product.variants) ? product.variants.map((variant) => ({ ...variant, stock: Math.max(0, Number(variant.stock) || 0) })) : []
+    }));
     state.catalogReady = true;
     state.catalogError = false;
     state.selections = Object.fromEntries(products.map((product) => {
@@ -427,6 +496,7 @@ function selectOption(button) {
       chip.setAttribute("aria-pressed", String(selected));
     });
   }
+  updateVariantAvailability(card, productById(id));
 }
 
 function showToast(message) {
@@ -444,7 +514,7 @@ function addToCart(id, scope = "card") {
     return false;
   }
   if (!product || product.stock < 1) {
-    showToast("This piece is currently sold out");
+    showToast("Out of Stock");
     return false;
   }
   const cartSellerIds = new Set(state.cart.map((item) => Number(productById(item.id)?.sellerId)).filter(Number.isFinite));
@@ -459,9 +529,19 @@ function addToCart(id, scope = "card") {
     card?.querySelector(".size-options")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     return false;
   }
+  const availableVariantStock = stockForVariant(product, selection.color, selection.size);
+  if (availableVariantStock < 1) {
+    showToast("Out of Stock");
+    return false;
+  }
   if (scope === "quick") closeQuickView();
   const existing = state.cart.find((item) => item.id === id && item.size === selection.size && item.color === selection.color);
+  const variantTotal = state.cart.filter((item) => item.id === id && item.size === selection.size && item.color === selection.color).reduce((sum, item) => sum + item.quantity, 0);
   const productTotal = state.cart.filter((item) => item.id === id).reduce((sum, item) => sum + item.quantity, 0);
+  if (variantTotal >= availableVariantStock) {
+    showToast("Out of Stock for this size and color");
+    return false;
+  }
   if (productTotal >= product.stock) {
     showToast("Your bag has reached the available stock for this piece");
     return false;
@@ -494,10 +574,12 @@ function subtotal() {
 function cartLineHTML(item, index) {
   const product = productById(item.id);
   if (!product) return "";
+  const variantStock = stockForVariant(product, item.color, item.size);
+  const variantQuantity = state.cart.filter((line) => line.id === item.id && line.color === item.color && line.size === item.size).reduce((sum, line) => sum + line.quantity, 0);
   return `<article class="cart-line">
     <img src="${escapeHTML(product.image)}" alt="" />
     <div class="cart-line-copy"><div class="cart-line-top"><div><h3>${escapeHTML(product.name)}</h3><p>${escapeHTML(item.color)} / ${escapeHTML(item.size)}</p></div><strong>${formatMoney(product.price * item.quantity)}</strong></div>
-      <div class="cart-line-bottom"><div class="quantity-control" aria-label="Quantity for ${escapeHTML(product.name)}"><button type="button" data-action="quantity" data-index="${index}" data-delta="-1" aria-label="Decrease quantity">−</button><span>${item.quantity}</span><button type="button" data-action="quantity" data-index="${index}" data-delta="1" aria-label="Increase quantity" ${item.quantity >= Math.min(product.stock, 10) ? "disabled" : ""}>+</button></div><button class="remove-item" type="button" data-action="remove" data-index="${index}">REMOVE</button></div>
+      <div class="cart-line-bottom"><div class="quantity-control" aria-label="Quantity for ${escapeHTML(product.name)}"><button type="button" data-action="quantity" data-index="${index}" data-delta="-1" aria-label="Decrease quantity">−</button><span>${item.quantity}</span><button type="button" data-action="quantity" data-index="${index}" data-delta="1" aria-label="Increase quantity" ${variantQuantity >= Math.min(variantStock, 10) ? "disabled" : ""}>+</button></div><button class="remove-item" type="button" data-action="remove" data-index="${index}">REMOVE</button></div>
     </div>
   </article>`;
 }
@@ -548,7 +630,7 @@ function openQuickView(id) {
       <h2>${escapeHTML(product.name)}</h2><p class="quick-color-meta product-color-meta">${escapeHTML(state.selections[id].color)} <span>/</span> UNISEX</p><strong class="quick-price">${formatMoney(product.price)}</strong><p class="quick-description">${escapeHTML(product.description)}</p>
       <div class="quick-option-block"><div class="quick-option-head"><span>COLOR</span><b class="color-label">— ${escapeHTML(state.selections[id].color.toUpperCase())}</b></div>${renderColorOptions(product, "quick")}</div>
       <div class="quick-option-block"><div class="quick-option-head"><span>SIZE</span><a href="#size-guide" class="size-guide-link">SIZE GUIDE ↗</a></div>${renderSizes(product, "quick")}</div>
-      <button class="solid-button quick-add" type="button" data-action="add" data-scope="quick" data-product="${product.id}" ${!state.catalogReady || product.stock < 1 ? "disabled" : ""}>${!state.catalogReady ? "LOADING" : product.stock < 1 ? "SOLD OUT" : "ADD TO BAG"} <span>↗</span></button><p class="quick-note">LOCAL DELIVERY AVAILABLE / TALISAY CITY</p>
+      <button class="solid-button quick-add" type="button" data-action="add" data-scope="quick" data-product="${product.id}" ${!state.catalogReady || selectedVariantOutOfStock(product) ? "disabled" : ""}>${!state.catalogReady ? "LOADING" : selectedVariantOutOfStock(product) ? "OUT OF STOCK" : "ADD TO BAG"} <span>↗</span></button><p class="quick-note">LOCAL DELIVERY AVAILABLE / TALISAY CITY</p>
       <section class="quick-reviews" data-reviews-for="${escapeHTML(product.id)}"><p class="reviews-empty">Loading reviews…</p></section>
     </div>
   </div>`;
@@ -776,9 +858,10 @@ document.addEventListener("click", (event) => {
     if (item) {
       const product = productById(item.id);
       const delta = Number(target.dataset.delta);
-      const productTotal = state.cart.filter((cartItem) => cartItem.id === item.id).reduce((sum, cartItem) => sum + cartItem.quantity, 0);
+      const variantStock = product ? stockForVariant(product, item.color, item.size) : 0;
+      const variantTotal = state.cart.filter((cartItem) => cartItem.id === item.id && cartItem.color === item.color && cartItem.size === item.size).reduce((sum, cartItem) => sum + cartItem.quantity, 0);
       if (delta > 0 && item.quantity >= 10) { showToast("You can add up to 10 of this size and color"); return; }
-      if (delta > 0 && product && productTotal >= product.stock) { showToast("That is all the available stock for this piece"); return; }
+      if (delta > 0 && variantTotal >= variantStock) { showToast("Out of Stock for this size and color"); return; }
       item.quantity += delta;
       if (item.quantity < 1) state.cart.splice(Number(target.dataset.index), 1);
       persistCart();
