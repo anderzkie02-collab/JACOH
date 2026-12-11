@@ -68,7 +68,7 @@
     "stock-records": "Review inventory receipts and order stock movements.",
     inquiries: "Review customer messages and save a response.",
     activity: "Review the Owner audit trail.",
-    reports: "Review completed sales, gross profit, inventory health and staff performance."
+    reports: "Review completed sales, gross profit, inventory health and staff performance.",
     analytics: "Explore current transaction totals by date, product, category and seller. The selected Live or Demo view applies.",
   };
   function imageDropField(value) {
