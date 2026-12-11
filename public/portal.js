@@ -341,7 +341,7 @@
     if (!rows.length) return '<p class="empty-table">No sales rows for this selection.</p>';
     const maximum = Math.max(1, ...rows.map(row => Number(row.revenue) || 0));
     return '<div class="sales-chart" role="img" aria-label="' + esc("Sales revenue by " + breakdownLabel) +
-      '" style="grid-template-columns:repeat(' + rows.length + ',minmax(20px,1fr))">' +
+      '" style="grid-template-columns:repeat(' + rows.length + ',minmax(0,1fr));column-gap:' + Math.min(10, 100 / rows.length) + 'px">' +
       rows.map(row => '<div class="chart-column" title="' + esc(row.label + " · " + money(row.revenue)) +
         '"><span style="height:' + Math.max(2, (Number(row.revenue) || 0) / maximum * 100) +
         '%"></span><small>' + esc(String(row.label)) + '</small></div>').join("") + '</div>';
