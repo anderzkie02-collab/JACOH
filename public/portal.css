@@ -558,3 +558,35 @@ body.customer-inquiries-active > :not(#customer-inquiries-page) { display: none 
   .stock-order-item-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media (max-width: 480px) { .product-catalog-filters { grid-template-columns: minmax(0,1fr); } }
+
+/* Fit workspace data to its panel rather than clipping or horizontally scrolling it.
+   OLAP retains its existing independent layout. */
+.workspace-topbar { height: auto; min-height: 62px; flex-wrap: wrap; padding-top: 10px; padding-bottom: 10px; }
+.workspace-top-actions { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.workspace-account-link[data-action="toggle-notifications"] { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.workspace-account-link [data-alert-unread-dot] { display: inline-flex; flex: 0 0 auto; margin: 0; }
+.workspace-account-link [data-alert-unread-dot] i { display: block; flex: 0 0 6px; }
+.workspace-content :is(.dashboard-grid, .metric-grid) > * { min-width: 0; }
+.workspace-content :is(.panel-heading, .workspace-heading, .table-tools, .order-filters):not(#analytics *) { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.workspace-content .order-filters:not(#analytics *) { overflow: visible; }
+.workspace-content :is(input, select, textarea):not(#analytics *) { min-width: 0; max-width: 100%; }
+.workspace-content .table-scroll:not(.olap-table-scroll) { container-type: inline-size; container-name: portal-table; overflow: visible; min-width: 0; max-width: 100%; }
+.workspace-content .table-scroll:not(.olap-table-scroll) table { width: 100%; min-width: 0; table-layout: fixed; white-space: normal; }
+.workspace-content .table-scroll:not(.olap-table-scroll) :is(th, td) { min-width: 0; overflow-wrap: anywhere; white-space: normal; vertical-align: top; }
+.workspace-content .table-scroll:not(.olap-table-scroll) :is(.product-cell, .seller-cell) { min-width: 0; max-width: 100%; }
+.workspace-content .table-scroll:not(.olap-table-scroll) :is(.table-action, .panel-link) { max-width: 100%; white-space: normal; line-height: 1.5; text-align: left; }
+.workspace-content .table-scroll:not(.olap-table-scroll) .table-action { margin: 3px 8px 3px 0; }
+.workspace-content .table-scroll:not(.olap-table-scroll) .status-pill { max-width: 100%; }
+.workspace-content .table-scroll:not(.olap-table-scroll) .status-pill::before { flex: 0 0 5px; }
+@container portal-table (max-width: 850px) {
+  .workspace-content .portal-fit-table, .workspace-content .portal-fit-table tbody { display: block; width: 100%; }
+  .workspace-content .portal-fit-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .workspace-content .portal-fit-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; padding: 14px; border-bottom: 1px solid #e3e2db; }
+  .workspace-content .portal-fit-table tbody td { display: block; width: auto !important; padding: 0; border: 0; max-width: 100%; }
+  .workspace-content .portal-fit-table tbody td::before { content: attr(data-label); display: block; margin-bottom: 5px; color: #8b8d83; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-align: left; }
+  .workspace-content .portal-fit-table tbody td[colspan], .workspace-content .portal-fit-table tbody td:last-child { grid-column: 1 / -1; }
+  .workspace-content .portal-fit-table tbody td[colspan]::before { content: none; }
+}
+@container portal-table (max-width: 420px) {
+  .workspace-content .portal-fit-table tbody tr { grid-template-columns: minmax(0, 1fr); }
+}
