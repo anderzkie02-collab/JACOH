@@ -391,6 +391,7 @@ async function dashboardDataVersion(pool) {
       "COALESCE((SELECT MAX(id) FROM activity_logs),0)," +
       "COALESCE((SELECT MAX(updated_at) FROM products),'epoch'::timestamptz)," +
       "COALESCE((SELECT MAX(updated_at) FROM product_variants),'epoch'::timestamptz)," +
+      "COALESCE((SELECT MAX(updated_at) FROM admin_profile_photos),'epoch'::timestamptz)," +
       "COALESCE((SELECT MAX(updated_at) FROM orders),'epoch'::timestamptz)," +
       "COALESCE((SELECT MAX(created_at) FROM stock_movements),'epoch'::timestamptz)," +
       "COALESCE((SELECT MAX(updated_at) FROM customers),'epoch'::timestamptz)," +
