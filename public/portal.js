@@ -684,7 +684,7 @@
         <td>${esc(order.paymentLabel)}</td>
         <td><span class="status-pill status-${esc(order.status)}">${esc(order.adminStatusLabel)}</span></td>
         <td><strong>${money(order.total)}</strong></td>
-        <td>${actions || "—"}</td>
+        <td>${actions ? `<details class="order-action-menu"><summary aria-label="Actions for order ${esc(order.id)}">ACTIONS</summary><div class="order-action-options">${actions}</div></details>` : "—"}</td>
       </tr>`;
     }).join("");
   }
@@ -1425,7 +1425,7 @@ function dashboardSalesChart(values, periodLabel) {
       return '<div class="stock-alert"><span class="alert-number">' + String(index + 1).padStart(2, "0") + '</span><div><strong>' + esc(item.label) + '</strong><small>' + esc(value) + ' · ' + esc(item.detail) + '</small></div><a class="panel-link" href="#' + esc(item.panel) + '" data-workspace-nav="' + esc(item.panel) + '" aria-label="Open ' + esc(item.label) + '">↗</a></div>';
     }).join("") || '<p class="empty-table">No work items need attention.</p>';
     const waitingRows = (owner.onlineOrdersWaiting || []).map(order =>
-      '<a class="stock-alert" href="#orders" data-workspace-nav="orders"><span class="alert-number">↗</span><div><strong>' + esc(order.id) + ' · ' + esc(order.customerName) + '</strong><small>' + esc(order.statusLabel) + ' · ' + esc(dateTime(order.createdAt)) + '</small></div><span class="status-pill status-' + esc(order.status) + '">' + esc(order.statusLabel) + '</span></a>'
+      '<a class="stock-alert waiting-order-row" href="#orders" data-workspace-nav="orders"><span class="alert-number">↗</span><div><span class="status-pill status-' + esc(order.status) + '">' + esc(order.statusLabel) + '</span><strong>' + esc(order.id) + ' · ' + esc(order.customerName) + '</strong><small>' + esc(dateTime(order.createdAt)) + '</small></div></a>'
     ).join("") || '<p class="empty-table">No online orders are waiting for action.</p>';
     const lowRows = (owner.lowStockWatch || []).map(item =>
       '<a class="stock-alert" href="#inventory" data-workspace-nav="inventory"><span class="alert-number">!</span><div><strong>' + esc(item.productName) + ' · ' + esc(item.color) + ' / ' + esc(item.size) + '</strong><small>' + esc(item.sku) + ' · ' + Number(item.remaining) + ' remaining</small></div><span class="status-pill status-new">' + esc(item.status) + '</span></a>'
@@ -1965,6 +1965,13 @@ function dashboardSalesChart(values, periodLabel) {
     finally { if (submit?.isConnected) submit.disabled = false; }
   });
 
+  root.addEventListener("click", (event) => {
+    const menu = event.target.closest(".order-action-menu");
+    if (event.target.closest(".order-action-options [data-action]")) menu?.removeAttribute("open");
+    root.querySelectorAll(".order-action-menu[open]").forEach((other) => {
+      if (other !== menu) other.removeAttribute("open");
+    });
+  });
   root.addEventListener("click", async (event) => {
     const activityPage = event.target.closest("[data-activity-page]");
     if (activityPage) {
