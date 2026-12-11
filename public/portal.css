@@ -602,6 +602,8 @@ body.customer-inquiries-active > :not(#customer-inquiries-page) { display: none 
 .order-action-options { display: grid; gap: 4px; padding: 8px; border: 1px solid #d3d2ca; border-top: 0; background: #f8f7f2; }
 .workspace-content .order-action-options .panel-link { display: block; width: 100%; padding: 8px 4px; white-space: normal; text-align: left; line-height: 1.5; }
 .workspace-content .order-action-options .panel-link:hover { background: #eaecd9; }
-#owner-dashboard .waiting-order-row { grid-template-columns: 25px minmax(0, 1fr); align-items: start; }
-#owner-dashboard .waiting-order-row > div { min-width: 0; overflow-wrap: anywhere; }
-#owner-dashboard .waiting-order-row .status-pill { margin: 0 0 7px; max-width: 100%; }
+/* Reserve the badge's actual width instead of squeezing it into 27px. */
+#owner-dashboard :is(.waiting-order-row, .stock-watch-row) { grid-template-columns: 25px minmax(0, 1fr) fit-content(40%); align-items: center; column-gap: 12px; }
+#owner-dashboard :is(.waiting-order-row, .stock-watch-row) > div { min-width: 0; overflow-wrap: anywhere; }
+#owner-dashboard :is(.waiting-order-row, .stock-watch-row) > .status-pill { margin: 0; max-width: 100%; justify-self: end; white-space: normal; overflow-wrap: anywhere; }
+#owner-dashboard :is(.waiting-order-row, .stock-watch-row) > .status-pill::before { flex: 0 0 5px; }
