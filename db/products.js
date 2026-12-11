@@ -64,7 +64,7 @@ async function syncProductStock(connection, productId) {
   const [variants] = await connection.execute("SELECT color,size FROM product_variants WHERE product_id=? AND active=1 ORDER BY created_at,id", [productId]);
   const sizes = [...new Set(variants.map(row => row.size))];
   const colors = [...new Set(variants.map(row => row.color))].map(name => ({ name, hex: palette.find(row => row.name === name)?.hex || "#111111" }));
-  await connection.execute("UPDATE products SET stock=(SELECT COALESCE(SUM(stock),0) FROM product_variants WHERE product_id=?),sizes=?::jsonb,colors=?::jsonb WHERE id=?", [productId,JSON.stringify(sizes),JSON.stringify(colors),productId]);
+  await connection.execute("UPDATE products SET stock=(SELECT COALESCE(SUM(stock),0) FROM product_variants WHERE product_id=? AND active=1),sizes=?::jsonb,colors=?::jsonb WHERE id=?", [productId,JSON.stringify(sizes),JSON.stringify(colors),productId]);
 }
 async function adjustVariantStock(connection, productId, selection, delta) {
   if (!Number.isSafeInteger(delta) || !delta) fail("Invalid stock movement.");

@@ -51,3 +51,22 @@ test("stock receipt requires an explicit variant when several exist", async () =
   const connection={execute:async sql=>sql.startsWith("SELECT id,seller_id,active")?[[{id:"product",active:1}]]:[[{id:"m",stock:3,active:1},{id:"l",stock:2,active:1}]]};
   await assert.rejects(adjustVariantStock(connection,"product",{},1),error=>error.statusCode===400);
 });
+test("stored product totals sum only active variants after a stock movement", async () => {
+  const statements = [];
+  const connection = {
+    execute: async (sql) => {
+      statements.push(sql);
+      if (sql.startsWith("SELECT id,seller_id,active FROM products")) return [[{ id: "product", active: 1 }]];
+      if (sql.startsWith("SELECT id,sku,stock,active FROM product_variants WHERE product_id=? AND id=?")) {
+        return [[{ id: "variant", sku: "GREEN-M", stock: 3, active: 1 }]];
+      }
+      if (sql.startsWith("SELECT colors FROM products")) return [[{ colors: [{ name: "Green", hex: "#008000" }] }]];
+      if (sql.startsWith("SELECT color,size FROM product_variants")) return [[{ color: "Green", size: "M" }]];
+      return [{ affectedRows: 1 }];
+    }
+  };
+  await adjustVariantStock(connection, "product", { variantId: "variant" }, -1);
+  const aggregate = statements.find(sql => sql.startsWith("UPDATE products SET stock="));
+  assert.ok(aggregate, "the product aggregate should refresh after a variant movement");
+  assert.match(aggregate, /FROM product_variants WHERE product_id=\? AND active=1/);
+});

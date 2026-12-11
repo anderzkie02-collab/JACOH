@@ -34,7 +34,7 @@ function labelStatus(value) {
 }
 
 async function loadInventory(pool, settings) {
-  const [[clock]] = await pool.execute("SELECT CURRENT_DATE::text today");
+  const [[clock]] = await pool.execute("SELECT (now() AT TIME ZONE 'Asia/Manila')::date::text today");
   const today = String(clock.today).slice(0, 10);
   const threshold = Number(settings.receipt.lowStockThreshold);
   const [variantRows] = await pool.execute(

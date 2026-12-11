@@ -270,9 +270,9 @@ async function scopedOrderRows(pool, user, limit = 100, transactionScope = null)
 }
 
 const DASHBOARD_PERIODS = [
-  { key: "today", label: "Today", startSql: "CURRENT_DATE" },
-  { key: "week", label: "Week", startSql: "date_trunc('week',CURRENT_DATE)::date" },
-  { key: "month", label: "Month", startSql: "date_trunc('month',CURRENT_DATE)::date" }
+  { key: "today", label: "Today", startSql: "(now() AT TIME ZONE 'Asia/Manila')::date" },
+  { key: "week", label: "Week", startSql: "date_trunc('week',now() AT TIME ZONE 'Asia/Manila')::date" },
+  { key: "month", label: "Month", startSql: "date_trunc('month',now() AT TIME ZONE 'Asia/Manila')::date" }
 ];
 
 
@@ -387,13 +387,16 @@ async function loadOwnerReportsData(pool, rawFrom, rawTo, rawBreakdown) {
 
 async function loadOwnerDashboardData(pool, selectedPeriod) {
   const period = DASHBOARD_PERIODS.find(item => item.key === selectedPeriod) || DASHBOARD_PERIODS[0];
+  const manilaTodaySql = "(now() AT TIME ZONE 'Asia/Manila')::date";
+  const periodStartSql = "(" + period.startSql + "::timestamp AT TIME ZONE 'Asia/Manila')";
+  const periodEndSql = "((" + manilaTodaySql + " + INTERVAL '1 day')::timestamp AT TIME ZONE 'Asia/Manila')";
   const salesCte = completedSalesCteSql();
   const [periodRows] = await pool.execute(
     salesCte + ", period_starts(period_key,start_date) AS (" +
-      "SELECT 'today',CURRENT_DATE::date UNION ALL SELECT 'week',date_trunc('week',CURRENT_DATE)::date UNION ALL SELECT 'month',date_trunc('month',CURRENT_DATE)::date) " +
+      "SELECT 'today'," + DASHBOARD_PERIODS[0].startSql + " UNION ALL SELECT 'week'," + DASHBOARD_PERIODS[1].startSql + " UNION ALL SELECT 'month'," + DASHBOARD_PERIODS[2].startSql + ") " +
       "SELECT p.period_key,COUNT(s.transaction_id) transactions,COALESCE(SUM(s.revenue),0) revenue," +
       "COALESCE(SUM(s.gross_profit),0) gross_profit,COALESCE(SUM(s.units_sold),0) items_sold " +
-      "FROM period_starts p LEFT JOIN completed_sales s ON s.created_at>=p.start_date AND s.created_at<CURRENT_DATE+INTERVAL '1 day' " +
+      "FROM period_starts p LEFT JOIN completed_sales s ON s.created_at >= (p.start_date::timestamp AT TIME ZONE 'Asia/Manila') AND s.created_at < " + periodEndSql + " " +
       "GROUP BY p.period_key,p.start_date ORDER BY CASE p.period_key WHEN 'today' THEN 1 WHEN 'week' THEN 2 ELSE 3 END"
   );
   const periodMetrics = Object.fromEntries(periodRows.map(row => [row.period_key, {
@@ -402,20 +405,21 @@ async function loadOwnerDashboardData(pool, selectedPeriod) {
     itemsSold: Number(row.items_sold)
   }]));
   const [dayRows] = await pool.execute(
-    salesCte + ", calendar AS (SELECT generate_series(" + period.startSql + "::date,CURRENT_DATE::date,INTERVAL '1 day')::date AS sales_date) " +
+    salesCte + ", calendar AS (SELECT generate_series(" + period.startSql + "::date," + manilaTodaySql + ",INTERVAL '1 day')::date AS sales_date) " +
       "SELECT calendar.sales_date::text AS sales_date,COALESCE(SUM(s.revenue),0) revenue FROM calendar " +
-      "LEFT JOIN completed_sales s ON s.created_at>=calendar.sales_date AND s.created_at<calendar.sales_date+INTERVAL '1 day' " +
+      "LEFT JOIN completed_sales s ON s.created_at >= (calendar.sales_date::timestamp AT TIME ZONE 'Asia/Manila') " +
+      "AND s.created_at < ((calendar.sales_date + INTERVAL '1 day')::timestamp AT TIME ZONE 'Asia/Manila') " +
       "GROUP BY calendar.sales_date ORDER BY calendar.sales_date"
   );
-  const start = period.startSql;
+  const start = periodStartSql;
   const [categoryRows] = await pool.execute(
     salesCte + " SELECT category,COALESCE(SUM(units_sold),0)::bigint units_sold FROM completed_sale_lines " +
-      "WHERE created_at>=" + start + " AND created_at<CURRENT_DATE+INTERVAL '1 day' " +
+      "WHERE created_at>=" + start + " AND created_at<" + periodEndSql + " " +
       "GROUP BY category ORDER BY units_sold DESC,category"
   );
   const [productRows] = await pool.execute(
     salesCte + " SELECT product_id,product_name name,COALESCE(SUM(units_sold),0)::bigint units_sold FROM completed_sale_lines " +
-      "WHERE created_at>=" + start + " AND created_at<CURRENT_DATE+INTERVAL '1 day' " +
+      "WHERE created_at>=" + start + " AND created_at<" + periodEndSql + " " +
       "GROUP BY product_id,product_name ORDER BY units_sold DESC,product_name LIMIT 5"
   );
   const [recentRows] = await pool.execute(
@@ -440,10 +444,12 @@ async function loadOrderDashboardWork(pool, user) {
   const teamWide = sharesStoreData(user);
   const scope = teamWide ? "1=1" : "EXISTS (SELECT 1 FROM order_items scope_items WHERE scope_items.order_id=o.id AND scope_items.seller_id=?)";
   const params = teamWide ? [] : [user.id];
+  const todayStart = "((now() AT TIME ZONE 'Asia/Manila')::date::timestamp AT TIME ZONE 'Asia/Manila')";
+  const tomorrowStart = "(((now() AT TIME ZONE 'Asia/Manila')::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'Asia/Manila')";
   const [counts] = await pool.execute(
     "SELECT COUNT(*) FILTER (WHERE o.status='to_pack') placed_orders," +
       "COUNT(*) FILTER (WHERE o.status IN ('processing','ready_to_ship')) packed_orders," +
-      "COUNT(*) FILTER (WHERE o.status='to_pack' AND o.created_at>=CURRENT_DATE AND o.created_at<CURRENT_DATE+INTERVAL '1 day') new_orders_today " +
+      "COUNT(*) FILTER (WHERE o.status='to_pack' AND o.created_at>=" + todayStart + " AND o.created_at<" + tomorrowStart + ") new_orders_today " +
       "FROM orders o WHERE " + scope,
     params
   );
@@ -518,7 +524,7 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
   const cleanProducts = await productData.enrichProducts(pool, products.map((item) => ({ ...item, sellerId: Number(item.sellerId), price: Number(item.price), stock: Number(item.stock), active: Boolean(item.active), sizes: parsed(item.sizes), colors: parsed(item.colors) })));
   const [archivedRows] = await pool.execute(
     `SELECT p.id,p.seller_id sellerId,p.sku,p.name,p.description,p.category,p.color,p.price,p.image,p.sizes,p.colors,p.stock,p.active,p.cost_price costPrice,p.created_at createdAt,p.updated_at updatedAt
-     FROM products p WHERE p.active=0 ORDER BY p.updated_at DESC LIMIT 200`
+     FROM products p WHERE p.active=0 ORDER BY p.updated_at DESC`
   );
   const archivedProducts = await productData.enrichProducts(pool, archivedRows.map((item) => ({ ...item, sellerId: Number(item.sellerId), price: Number(item.price), stock: Number(item.stock), active: Boolean(item.active), sizes: parsed(item.sizes), colors: parsed(item.colors) })));
   const orders = await scopedOrderRows(pool, user, 100, transactionScope);
@@ -564,9 +570,12 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
      WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)}${ownerAccess ? "" : " AND i.seller_id=?"}
      GROUP BY i.product_id,i.item_name ORDER BY unitsOrdered DESC LIMIT 5`, ownerAccess ? [] : [user.id]
   ) : [[]];
+  const manilaDate = "(o.created_at AT TIME ZONE 'Asia/Manila')::date";
+  const lastThirtyDaysStart = "((now() AT TIME ZONE 'Asia/Manila')::date - 29)::timestamp AT TIME ZONE 'Asia/Manila'";
+  const tomorrowStart = "((now() AT TIME ZONE 'Asia/Manila')::date + 1)::timestamp AT TIME ZONE 'Asia/Manila'";
   const [dailyRevenue] = privateAccess ? await pool.execute(ownerAccess
-    ? `SELECT DATE(o.created_at) AS day,SUM(o.total) revenue FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} AND o.created_at>=(CURRENT_DATE-29) GROUP BY DATE(o.created_at) ORDER BY day`
-    : `SELECT DATE(o.created_at) AS day,SUM(i.unit_price*i.quantity) revenue FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} AND o.created_at>=(CURRENT_DATE-29) AND i.seller_id=? GROUP BY DATE(o.created_at) ORDER BY day`, sellerParam) : [[]];
+    ? `SELECT ${manilaDate} AS day,SUM(o.total) revenue FROM orders o WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} AND o.created_at>=${lastThirtyDaysStart} AND o.created_at<${tomorrowStart} GROUP BY ${manilaDate} ORDER BY day`
+    : `SELECT ${manilaDate} AS day,SUM(i.unit_price*i.quantity) revenue FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.status<>'cancelled' AND o.payment_status IN ('paid','due_on_delivery') AND ${transactionCondition(transactionScope)} AND o.created_at>=${lastThirtyDaysStart} AND o.created_at<${tomorrowStart} AND i.seller_id=? GROUP BY ${manilaDate} ORDER BY day`, sellerParam) : [[]];
   let staff = []; let sellers = []; let customerAccounts = []; let activityRows = [];
   if (user.account_type === "owner") {
     const [users] = await pool.execute("SELECT id,email,full_name name,phone,account_type accountType,active,created_at createdAt FROM users WHERE account_type IN ('owner','seller') ORDER BY account_type,email");
