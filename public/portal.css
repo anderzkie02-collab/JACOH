@@ -594,3 +594,14 @@ body.customer-inquiries-active > :not(#customer-inquiries-page) { display: none 
 .workspace-content .sales-chart:not(#analytics *) { min-width: 0; column-gap: clamp(1px, .5vw, 8px); }
 .workspace-content .chart-column:not(#analytics *) { min-width: 0; }
 .workspace-content .chart-column small:not(#analytics *) { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* Compact order actions; expanding in the row keeps options inside narrow panels. */
+.order-action-menu { width: 100%; max-width: 180px; }
+.order-action-menu summary { cursor: pointer; padding: 9px 10px; border: 1px solid #d3d2ca; color: #555d32; background: #f8f7f2; font-size: 11px; font-weight: 800; letter-spacing: .07em; }
+.order-action-menu summary:focus-visible { outline: 2px solid #88992d; outline-offset: 2px; }
+.order-action-options { display: grid; gap: 4px; padding: 8px; border: 1px solid #d3d2ca; border-top: 0; background: #f8f7f2; }
+.workspace-content .order-action-options .panel-link { display: block; width: 100%; padding: 8px 4px; white-space: normal; text-align: left; line-height: 1.5; }
+.workspace-content .order-action-options .panel-link:hover { background: #eaecd9; }
+#owner-dashboard .waiting-order-row { grid-template-columns: 25px minmax(0, 1fr); align-items: start; }
+#owner-dashboard .waiting-order-row > div { min-width: 0; overflow-wrap: anywhere; }
+#owner-dashboard .waiting-order-row .status-pill { margin: 0 0 7px; max-width: 100%; }
