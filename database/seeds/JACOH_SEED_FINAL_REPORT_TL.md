@@ -6,7 +6,7 @@
 
 ## Resulta ng paglalagay
 
-Nagdagdag lamang ako ng mga bagong synthetic transaction at customer-contact record. Walang lumang transaction, produkto, presyo, stock, user, o setting ang pinalitan o binura. Walang seed transaction na lampas sa 12 Disyembre 2026.
+Nagdagdag ako ng mga bagong synthetic transaction at contact record, at nag-link ng 120 history-only customer account record sa mga online order nila. Walang lumang transaction, produkto, presyo, stock, user, o setting ang pinalitan o binura. Walang seed transaction na lampas sa 12 Disyembre 2026.
 
 | Taon | Target at aktuwal | Online | Walk-in | Pinakamaagang petsa | Pinakahuling petsa | Completed transactions |
 |---|---:|---:|---:|---|---|---:|
@@ -62,7 +62,7 @@ May data sa lahat ng 16 quarter. Ang Q4 2026 ay hanggang 12 Disyembre lamang.
 - Walang transaction na lampas sa cutoff date.
 - Walang orphan transaction/item na nakita sa audit.
 - Hindi nagbago ang kabuuang stock: **3,632** sa products at **3,632** sa variants.
-- May **120** nabuong customer-contact record na may mukhang makatotohanang pangalan. Synthetic ang mga ito, walk-in at hindi login accounts. Ang email ay gumagamit ng reserved `.invalid` domain at hindi makakatanggap ng email; hindi ko ginawang totoong contact details ang inimbentong pagkakakilanlan.
+- May **120** synthetic customer record na ginawang Registered history entries at naka-link sa lahat ng **918** seeded online order. Bawat isa ay may `users.account_type='customer'` user link, pero naka-inactive at may random na hindi inilabas na password kaya hindi ito login account. Ang generated email ay mukhang Gmail format pero nagtatapos sa reserved `.gmail.com.invalid` domain; hindi ito makakatanggap ng email at hindi ito maaaring mapagkamalang tunay na address. Ang mga ito ay para sa admin order history lamang.
 - Hindi ko binago ang website code. Sa kasalukuyang OLAP Analytics page, walang Year o Quarter grouping sa selector; hindi rin binabasa ng kasalukuyang OLAP summary endpoint ang walk-in sales. Kaya kumpleto ang database periods, pero hindi maipapakita o mabe-verify sa kasalukuyang UI ang yearly/quarterly trend at drill-down mula Year hanggang Day. Kakailanganin iyon sa hiwalay na app-code step.
 - May rollback SQL file sa branch na ito. Ibinabalik lamang nito ang seed-marked V2/V3 rows at mga customer/dimension row na hindi na ginagamit. Hindi ito awtomatikong pinatakbo.
 - Nasa Git ang baseline manifest/checkpoint; hindi ito full database backup.
@@ -70,5 +70,6 @@ May data sa lahat ng 16 quarter. Ang Q4 2026 ay hanggang 12 Disyembre lamang.
 ## Mga file sa branch
 
 - `database/seeds/seed_jacoh_apparel_2023_2026.sql` — repeatable, insert-only seed script.
-- `database/seeds/rollback_jacoh_apparel_2023_2026.sql` — rollback para lamang sa batch na ito.
+- `database/seeds/register_seeded_online_customers.sql` — lumikha ng 120 inactive history-only customer account record at i-link ang mga online order.
+- `database/seeds/rollback_jacoh_apparel_2023_2026.sql` — rollback para lamang sa transaction, contact, account at dimension rows ng seed batch na ito.
 - `database/seeds/baseline_2026-12-12.json` — baseline counts bago mag-seed.
