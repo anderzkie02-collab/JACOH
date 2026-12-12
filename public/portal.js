@@ -72,7 +72,6 @@
     orders: ["#orders"],
     customers: ["#customers"],
     staff: ["#staff"],
-    "stock-records": ["#stock-records"],
     inquiries: ["#inquiries"],
     activity: ["#activity"],
     reports: ["#reports"],
@@ -87,7 +86,6 @@
     sales: "Record and review walk-in sales.",
     profile: "Your account details.",
     "store-settings": "Store configuration.",
-    "stock-records": "Review inventory receipts and order stock movements.",
     inquiries: "Review customer messages and save a response.",
     activity: "Review the Owner audit trail.",
     reports: "Review completed sales, gross profit, inventory health and staff performance.",
@@ -228,7 +226,7 @@
         formField("quantity", "QUANTITY TO RECEIVE", { type: "number", min: 1, max: 100000, step: 1, value: "1" }) +
         formField("reference", "REFERENCE / SUPPLIER (OPTIONAL)", { required: false, maxlength: 64, placeholder: "Supplier delivery" })
       : '<p class="workspace-form-empty">Add an active product with variants on the Product page first.</p>';
-    openWorkspaceForm("stock-records", "stock", "RECEIVE STOCK", "Select the exact size and color receiving stock. Existing stock records are retained.", fields, "SAVE RECEIPT");
+    openWorkspaceForm("inventory", "stock", "RECEIVE STOCK", "Select the exact size and color receiving stock. Existing stock records are retained.", fields, "SAVE RECEIPT");
     if (!choices.length) root.querySelector('[data-workspace-form] [type="submit"]').disabled = true;
   }
   function openProductForm(productId = "") {
@@ -554,6 +552,7 @@
   function selectWorkspacePanel(requestedId, updateUrl = false, preserveScroll = false) {
     const access = dashboardData?.access;
     if (!access) return;
+    const legacyStockRecordsRoute = requestedId === "stock-records";
     requestedId = access.aliases[requestedId] || requestedId;
     const denied = !access.panels.includes(requestedId);
     if (denied) {
@@ -563,8 +562,7 @@
     const links = [...root.querySelectorAll("[data-workspace-nav]")];
     const activeLink = links.find((link) => link.dataset.workspaceNav === requestedId);
     const panelId = (activeLink || requestedId === "profile") && Object.prototype.hasOwnProperty.call(workspaceTargets, requestedId) ? requestedId : "overview";
-    if (requestedId === "stock-records") setInventoryTab("stock-received");
-    else if (requestedId === "inventory") setInventoryTab("inventory-list");
+    if (requestedId === "inventory") setInventoryTab(legacyStockRecordsRoute ? "stock-received" : "inventory-list");
     const formSlot = root.querySelector("#workspace-form-slot");
     if (formSlot?.dataset.panel && formSlot.dataset.panel !== panelId) closeWorkspaceForm();
     if (root.dataset.activeWorkspacePanel !== panelId) ++workspaceNavigationSequence;
@@ -1175,9 +1173,9 @@
         formField("tracking", "TRACKING NUMBER", { required: false, maxlength: 100 }) +
         formField("reference", "REFERENCE / PO (OPTIONAL)", { required: false, maxlength: 64, placeholder: "Manual receipt" })
       : '<p class="workspace-form-empty">Add an active product with variants on the Product page first.</p>';
-    const host = root.dataset.activeWorkspacePanel === "stock-records" ? "stock-records" : "inventory";
+    const host = "inventory";
     openWorkspaceForm(host, "stock", "RECEIVE STOCK", "Select the exact size and color receiving stock. Existing movement records are retained.", fields, "SAVE RECEIPT");
-    setInventoryTab(host === "stock-records" ? "stock-received" : "stock-received");
+    setInventoryTab("stock-received");
     if (!choices.length) root.querySelector('[data-workspace-form] [type="submit"]').disabled = true;
   }
   function openStockOrderForm() {
@@ -1206,11 +1204,6 @@
     openWorkspaceForm("inventory", "supplier", "ADD SUPPLIER", "Save supplier contact details for stock orders.", fields, "SAVE SUPPLIER");
     setInventoryTab("stock-orders");
   }
-  function stockPanel(movements) {
-    const rows = movements.length ? movements.map((item) => `<tr><td>ST-${String(item.id).padStart(5,"0")}</td><td>${esc(item.productName)}<small>${esc(item.sku)}</small></td><td>${esc(item.movementType)}</td><td>${Number(item.quantityDelta) > 0 ? "+" : ""}${Number(item.quantityDelta)}</td><td>${date(item.createdAt)}</td></tr>`).join("") : `<tr><td class="empty-table" colspan="5">Stock receipts and sales will appear here.</td></tr>`;
-    return `<section class="dashboard-panel table-panel module-panel" id="stock-records"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">INVENTORY / MOVEMENTS</div><h2>STOCK RECORDS</h2></div><button class="panel-link" type="button" data-action="restock-pick">RECEIVE STOCK ↗</button></div><div class="table-scroll"><table><thead><tr><th>REFERENCE</th><th>PIECE</th><th>MOVEMENT</th><th>QUANTITY</th><th>DATE</th></tr></thead><tbody>${rows}</tbody></table></div><div class="panel-footnote">EVERY RECEIPT AND ORDER MOVEMENT IS RECORDED</div></section>`;
-  }
-
   function inquiryPanel(inquiries, reviews, feedbackTabs, selectedTab = "inquiries") {
     const activeTab = selectedTab === "reviews" ? "reviews" : "inquiries";
     const tabButtons = (feedbackTabs || []).map((tab) => `<button type="button" role="tab" data-feedback-tab="${esc(tab.key)}" aria-selected="${tab.key === activeTab}" class="${tab.key === activeTab ? "active" : ""}">${esc(tab.label)} (${Number(tab.count) || 0})</button>`).join("");
@@ -1545,7 +1538,7 @@ function dashboardSalesChart(values, periodLabel) {
       <div class="table-scroll"><table><thead><tr><th>ORDER ID</th><th>CUSTOMER</th><th>DATE</th><th>COURIER</th><th>TRACKING NUMBER</th><th>PAYMENT</th><th>STATUS</th><th>TOTAL</th><th>ACTIONS</th></tr></thead><tbody>${orderRows(data.orders)}</tbody></table></div>
       <div class="panel-footnote">ORDERS AND INVENTORY UPDATE LIVE</div></section>
       ${productCatalogPanel(data)}${inventoryPanel(data)}
-      ${isOwner ? `${customersPanel(data.customerDirectory || [], data.customerFilterOptions || {})}${stockPanel(data.stockMovements)}${inquiryPanel(data.inquiries || [], data.reviews || [], data.feedbackTabs || [])}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings, data.dailySalesSyncStatus) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile, data.access.passwordPolicy)}
+      ${isOwner ? `${customersPanel(data.customerDirectory || [], data.customerFilterOptions || {})}${inquiryPanel(data.inquiries || [], data.reviews || [], data.feedbackTabs || [])}` : ""}${ownerModules}${isOwner ? storeSettingsPanel(data.storeSettings, data.dailySalesSyncStatus) : ""}${placeholderPanels(data.access)}${profilePanel(data.access.profile, data.access.passwordPolicy)}
       <footer class="workspace-footer"><span>JACOH / OPERATIONS</span><span>LIVE DATABASE · ${esc(data.user.accountType.toUpperCase())} ACCOUNT</span><a href="/">BACK TO SHOP ↑</a></footer></main></div></div>`;
   }
 
@@ -1742,7 +1735,6 @@ function dashboardSalesChart(values, periodLabel) {
         if (field) field.value = value;
       }
       if (currentPanel === "inventory") setInventoryTab(state.inventoryTab);
-      else if (currentPanel === "stock-records") setInventoryTab("stock-received");
       applyInventoryFilters();
       root.querySelector('[data-settings-tab="' + state.settingsTab + '"]')?.click();
       root.querySelector('[data-feedback-tab="' + state.feedbackTab + '"]')?.click();
