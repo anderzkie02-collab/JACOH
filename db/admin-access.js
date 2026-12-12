@@ -17,9 +17,8 @@ const definitions = [
   { id: "activity", label: "Activity", mark: "☷", roles: ["owner"] },
   { id: "store-settings", label: "Store Settings", mark: "⚙", roles: ["owner"], placeholder: "Store settings will be added in a later step." },
   { id: "analytics", label: "OLAP Analytics", mark: "◫", roles: ["owner"] },
-  { id: "stock-records", label: "Stock Records", mark: "▧", roles: ["owner"] }
 ];
-const aliases = { dashboard: "overview", product: "products", customer: "customers", users: "staff", "customer-feedback": "inquiries", "activity-logs": "activity", settings: "store-settings" };
+const aliases = { dashboard: "overview", product: "products", customer: "customers", users: "staff", "customer-feedback": "inquiries", "activity-logs": "activity", settings: "store-settings", "stock-records": "inventory" };
 const panelId = value => aliases[value] || value;
 const commonActions = ["logout", "jump-orders", "close-form", "change-password", "profile", "new-walk-in-sale", "print-walk-in-sale", "advance-order", "cancel-order", "edit-order-delivery", "toggle-notifications", "global-search-result"];
 const ownerActions = ["run-daily-sales-sync", "add-walk-in-customer", "add-walk-in-customer-for-sale", "view-customer", "back-customer-directory", "copy-credentials", "download-report", "export-inventory-report", "print-report", "refresh-olap", "download-olap-report", "restock-pick", "restock", "edit-product", "archive-product", "restore-product", "add-product", "invite-staff", "edit-portal-user", "reset-staff-password", "toggle-staff", "suspend-customer", "enable-customer", "clear-expired-suspension", "reply-inquiry", "new-inquiry", "add-stock-order", "add-supplier", "add-inventory-receipt", "receive-stock-order", "cancel-stock-order"];
