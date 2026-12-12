@@ -37,13 +37,13 @@ BEGIN
       total_orders := total_orders+1;
       roll := 1+floor(random()*100)::int; mon:=1;
       WHILE roll>month_weights[mon] LOOP roll:=roll-month_weights[mon]; mon:=mon+1; END LOOP;
-      day_num:=1+floor(random()*extract(day from (make_date(y,mon,1)+interval '1 month-1 day')))::int;
+      day_num:=1+floor(random()*extract(day from (make_date(y,mon,1)+interval '1 month - 1 day')))::int;
       order_day:=make_date(y,mon,day_num);
       IF random()<0.28 THEN
-        order_day:=make_date(y,mon,CASE WHEN random()<0.5 THEN 15 ELSE extract(day from (make_date(y,mon,1)+interval '1 month-1 day')::date)::int END);
+        order_day:=make_date(y,mon,CASE WHEN random()<0.5 THEN 15 ELSE extract(day from (make_date(y,mon,1)+interval '1 month - 1 day')::date)::int END);
       ELSIF random()<0.22 THEN
         day_num:=1+((6-extract(dow from make_date(y,mon,1))::int+7)%7)+7*floor(random()*4)::int;
-        IF day_num>extract(day from (make_date(y,mon,1)+interval '1 month-1 day'))::int THEN day_num:=day_num-7; END IF;
+        IF day_num>extract(day from (make_date(y,mon,1)+interval '1 month - 1 day'))::int THEN day_num:=day_num-7; END IF;
         order_day:=make_date(y,mon,day_num);
       END IF;
       stamp:=((order_day+time '10:00')+random()*interval '12 hours') AT TIME ZONE 'Asia/Manila';
