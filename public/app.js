@@ -373,29 +373,31 @@ function renderSizeGuideButton(product, scope) {
 function openSizeGuide(id, trigger) {
   const product = productById(id);
   if (!product || !hasSelectableSizes(product)) return;
-  const sizes = product.sizes.filter((size) => !/^one\s*size$/i.test(String(size).trim()));
-  const isBottom = /bottom|pant|jean|denim/i.test(`${product.category || ""} ${product.name || ""}`);
-  const measurements = isBottom
-    ? ["waist", "rise", "inseam", "leg opening"]
-    : ["chest", "body length", "sleeve length"];
-  const guideUrl = /^https:\/\//i.test(String(product.sizeGuideUrl || "")) ? product.sizeGuideUrl : "";
+  const sizes = product.sizes.filter((size) => String(size).trim().toLowerCase() !== "one size");
+  const chart = product.sizeGuideChart && typeof product.sizeGuideChart === "object" ? product.sizeGuideChart : {};
+  const columns = Array.isArray(chart.columns) && chart.columns.length ? chart.columns : ["Size", "Measurements"];
+  const sourceRows = Array.isArray(chart.rows) ? chart.rows : [];
+  const rowsBySize = new Map(sourceRows.filter((row) => Array.isArray(row) && row.length).map((row) => [String(row[0]).trim().toLowerCase(), row]));
+  const chartRows = sizes.map((size) => rowsBySize.get(String(size).trim().toLowerCase()) || [size, ...Array(Math.max(1, columns.length - 1)).fill("—")]);
+  const sourceUrl = String(chart.sourceUrl || product.sizeGuideUrl || "");
+  const guideUrl = sourceUrl.startsWith("https://") ? sourceUrl : "";
   const sourceLink = guideUrl
-    ? `<a class="size-guide-source" href="${escapeHTML(guideUrl)}" target="_blank" rel="noopener noreferrer">OPEN SIZING REFERENCE ↗</a>`
-    : `<p class="size-guide-source-note">No sizing reference is linked for this item. Compare it with a similar garment before choosing.</p>`;
-  document.getElementById("size-guide-content").innerHTML = `
-    <p class="eyebrow">FIT SUPPORT / ${escapeHTML(product.category || "APPAREL")}</p>
-    <h2 id="size-guide-title">SIZE GUIDE</h2>
-    <p class="size-guide-product">${escapeHTML(product.name)}</p>
-    <section class="size-guide-section">
-      <h3>SIZE OPTIONS LISTED</h3>
-      <div class="size-guide-sizes">${sizes.map((size) => `<span>${escapeHTML(size)}</span>`).join("")}</div>
-    </section>
-    <section class="size-guide-section size-guide-measurements">
-      <h3>HOW TO COMPARE FIT</h3>
-      <p>Lay a similar garment flat and compare its ${measurements.map(escapeHTML).join(", ")} measurements. Brand sizing can vary by style, so use the source reference for this item when available.</p>
-      <p>All size options shown here come from the product listing.</p>
-    </section>
-    ${sourceLink}`;
+    ? '<a class="size-guide-source" href="' + escapeHTML(guideUrl) + '" target="_blank" rel="noopener noreferrer">OPEN BRAND SIZE REFERENCE ↗</a>'
+    : "";
+  const tableRows = chartRows.map((row) => "<tr>" + columns.map((_, index) => "<td>" + escapeHTML(row[index] ?? "—") + "</td>").join("") + "</tr>").join("");
+  const table = '<div class="size-guide-chart-wrap" role="region" aria-label="' + escapeHTML(chart.title || "Size chart") + '" tabindex="0">' +
+    '<table class="size-guide-chart"><thead><tr>' +
+    columns.map((column) => '<th scope="col">' + escapeHTML(column) + "</th>").join("") +
+    "</tr></thead><tbody>" + tableRows + "</tbody></table></div>";
+  const note = chart.note
+    ? '<p class="size-guide-chart-note">' + escapeHTML(chart.note) + "</p>"
+    : '<p class="size-guide-chart-note">Measurements are not recorded for this item. Compare it with a similar garment before ordering.</p>';
+  const heading = String(chart.title || "SIZE CHART") + (chart.units ? " / " + String(chart.units) : "");
+  document.getElementById("size-guide-content").innerHTML =
+    '<p class="eyebrow">FIT SUPPORT / ' + escapeHTML(chart.brand || "APPAREL") + '</p>' +
+    '<h2 id="size-guide-title">SIZE GUIDE</h2>' +
+    '<p class="size-guide-product">' + escapeHTML(product.name) + '</p>' +
+    '<section class="size-guide-section"><h3>' + escapeHTML(heading) + "</h3>" + table + note + "</section>" + sourceLink;
   const backdrop = document.getElementById("size-guide-backdrop");
   const modal = document.getElementById("size-guide-modal");
   backdrop.hidden = false;
@@ -404,7 +406,6 @@ function openSizeGuide(id, trigger) {
   state.sizeGuideTrigger = trigger || document.activeElement;
   document.getElementById("size-guide-close").focus();
 }
-
 function closeSizeGuide() {
   document.getElementById("size-guide-backdrop").hidden = true;
   document.getElementById("size-guide-modal").hidden = true;
@@ -445,7 +446,7 @@ function renderProductCard(product) {
   return `<article class="product-card" data-product-id="${product.id}">
     <div class="product-image-wrap">
       <button class="product-image-button" type="button" data-action="details" data-product="${product.id}" aria-label="View ${escapeHTML(product.name)} details">
-        <img class="variant-product-image" src="${escapeHTML(imageForColor(product, selectedColor))}" alt="${escapeHTML(product.name)} — ${escapeHTML(selectedColor)}" loading="lazy" />
+        <img class="variant-product-image" data-fallback-src="${escapeHTML(product.image || "")}" src="${escapeHTML(imageForColor(product, selectedColor))}" alt="${escapeHTML(product.name)} — ${escapeHTML(selectedColor)}" loading="lazy" />
         ${stock}<span class="quick-view-label">QUICK VIEW <b>↗</b></span>
       </button>
       <span class="product-index">J / 0${products.indexOf(product) + 1}</span>
@@ -552,6 +553,7 @@ function selectOption(button) {
     const image = card.querySelector(".variant-product-image");
     const product = productById(id);
     if (image && product) {
+      image.hidden = false;
       image.src = imageForColor(product, state.selections[id].color);
       image.alt = `${product.name} — ${state.selections[id].color}`;
     }
@@ -643,7 +645,7 @@ function cartLineHTML(item, index) {
   const variantStock = stockForVariant(product, item.color, item.size);
   const variantQuantity = state.cart.filter((line) => line.id === item.id && line.color === item.color && line.size === item.size).reduce((sum, line) => sum + line.quantity, 0);
   return `<article class="cart-line">
-    <img class="variant-product-image" src="${escapeHTML(imageForColor(product, item.color))}" alt="${escapeHTML(product.name)} — ${escapeHTML(item.color)}" />
+    <img class="variant-product-image" data-fallback-src="${escapeHTML(product.image || "")}" src="${escapeHTML(imageForColor(product, item.color))}" alt="${escapeHTML(product.name)} — ${escapeHTML(item.color)}" />
     <div class="cart-line-copy"><div class="cart-line-top"><div><h3>${escapeHTML(product.name)}</h3><p>${escapeHTML(item.color)} / ${escapeHTML(item.size)}</p></div><strong>${formatMoney(product.price * item.quantity)}</strong></div>
       <div class="cart-line-bottom"><div class="quantity-control" aria-label="Quantity for ${escapeHTML(product.name)}"><button type="button" data-action="quantity" data-index="${index}" data-delta="-1" aria-label="Decrease quantity">−</button><span>${item.quantity}</span><button type="button" data-action="quantity" data-index="${index}" data-delta="1" aria-label="Increase quantity" ${variantQuantity >= Math.min(variantStock, 10) ? "disabled" : ""}>+</button></div><button class="remove-item" type="button" data-action="remove" data-index="${index}">REMOVE</button></div>
     </div>
@@ -691,7 +693,7 @@ function closeCart() {
 function openQuickView(id) {
   const product = productById(id);
   document.getElementById("quick-view-content").innerHTML = `<div class="quick-product" data-product-id="${product.id}">
-    <div class="quick-image"><img class="variant-product-image" src="${escapeHTML(imageForColor(product, state.selections[id].color))}" alt="${escapeHTML(product.name)} — ${escapeHTML(state.selections[id].color)}" /></div>
+    <div class="quick-image"><img class="variant-product-image" data-fallback-src="${escapeHTML(product.image || "")}" src="${escapeHTML(imageForColor(product, state.selections[id].color))}" alt="${escapeHTML(product.name)} — ${escapeHTML(state.selections[id].color)}" /></div>
     <div class="quick-copy"><div class="eyebrow">DROP 06 / ${String(products.indexOf(product) + 1).padStart(2, "0")}</div><div class="rating-row"><span>JACOH / COLLECTION</span><b>DROP 06</b></div>
       <h2>${escapeHTML(product.name)}</h2><p class="quick-color-meta product-color-meta">${escapeHTML(state.selections[id].color)} <span>/</span> UNISEX</p><strong class="quick-price">${formatMoney(product.price)}</strong><p class="quick-description">${escapeHTML(product.description)}</p>
       <div class="quick-option-block"><div class="quick-option-head"><span>COLOR</span><b class="color-label">— ${escapeHTML(state.selections[id].color.toUpperCase())}</b></div>${renderColorOptions(product, "quick")}</div>
@@ -786,7 +788,7 @@ function closeCheckout() {
 function renderCheckout() {
   document.getElementById("checkout-items").innerHTML = state.cart.filter((item) => productById(item.id)).map((item) => {
     const product = productById(item.id);
-    return `<div class="checkout-line"><div class="checkout-thumb"><img class="variant-product-image" src="${escapeHTML(imageForColor(product, item.color))}" alt="${escapeHTML(product.name)} — ${escapeHTML(item.color)}" /><span>${item.quantity}</span></div><div><strong>${escapeHTML(product.name)}</strong><small>${escapeHTML(item.color)} / ${escapeHTML(item.size)}</small></div><b>${formatMoney(product.price * item.quantity)}</b></div>`;
+    return `<div class="checkout-line"><div class="checkout-thumb"><img class="variant-product-image" data-fallback-src="${escapeHTML(product.image || "")}" src="${escapeHTML(imageForColor(product, item.color))}" alt="${escapeHTML(product.name)} — ${escapeHTML(item.color)}" /><span>${item.quantity}</span></div><div><strong>${escapeHTML(product.name)}</strong><small>${escapeHTML(item.color)} / ${escapeHTML(item.size)}</small></div><b>${formatMoney(product.price * item.quantity)}</b></div>`;
   }).join("");
   const sum = subtotal();
   const delivery = sum >= FREE_DELIVERY ? 0 : DELIVERY_FEE;
@@ -871,6 +873,14 @@ async function loadCustomerInquiryPage(banner = "") {
     page.innerHTML = `<div class="customer-account-shell"><header class="customer-account-header"><a class="wordmark" href="/">JACOH APPAREL</a><a href="/">BACK TO SHOP ↗</a></header><div class="customer-account-content"><h1>INBOX UNAVAILABLE</h1><p>${escapeHTML(error.message)}</p><button class="customer-inquiry-submit" type="button" data-retry-customer-inquiries>TRY AGAIN ↗</button></div></div>`;
   }
 }
+
+document.addEventListener("error", (event) => {
+  const image = event.target;
+  if (!(image instanceof HTMLImageElement) || !image.classList.contains("variant-product-image")) return;
+  const fallback = image.dataset.fallbackSrc;
+  if (fallback && image.getAttribute("src") !== fallback) image.src = fallback;
+  else image.hidden = true;
+}, true);
 
 document.addEventListener("click", (event) => {
   const target = event.target.closest("button, a");
