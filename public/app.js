@@ -354,6 +354,66 @@ function renderSizes(product, scope) {
   }).join("")}</div>`;
 }
 
+function imageForColor(product, color) {
+  const images = product?.colorImages && typeof product.colorImages === "object" ? product.colorImages : {};
+  const selected = Object.entries(images).find(([name]) => String(name).trim().toLowerCase() === String(color || "").trim().toLowerCase())?.[1];
+  const usable = (value) => typeof value === "string" && (/^https:\/\//i.test(value) || /^\/(?:api\/uploads|assets|manus-storage)\//i.test(value)) && !value.startsWith("//");
+  return usable(selected) ? selected : product?.image || "";
+}
+
+function hasSelectableSizes(product) {
+  return Array.isArray(product?.sizes) && product.sizes.some((size) => !/^one\s*size$/i.test(String(size).trim()));
+}
+
+function renderSizeGuideButton(product, scope) {
+  if (!hasSelectableSizes(product)) return "";
+  return `<button class="size-guide-link size-guide-trigger" type="button" data-action="size-guide" data-scope="${scope}" data-product="${escapeHTML(product.id)}">SIZE GUIDE ↗</button>`;
+}
+
+function openSizeGuide(id, trigger) {
+  const product = productById(id);
+  if (!product || !hasSelectableSizes(product)) return;
+  const sizes = product.sizes.filter((size) => !/^one\s*size$/i.test(String(size).trim()));
+  const isBottom = /bottom|pant|jean|denim/i.test(`${product.category || ""} ${product.name || ""}`);
+  const measurements = isBottom
+    ? ["waist", "rise", "inseam", "leg opening"]
+    : ["chest", "body length", "sleeve length"];
+  const guideUrl = /^https:\/\//i.test(String(product.sizeGuideUrl || "")) ? product.sizeGuideUrl : "";
+  const sourceLink = guideUrl
+    ? `<a class="size-guide-source" href="${escapeHTML(guideUrl)}" target="_blank" rel="noopener noreferrer">OPEN SIZING REFERENCE ↗</a>`
+    : `<p class="size-guide-source-note">No sizing reference is linked for this item. Compare it with a similar garment before choosing.</p>`;
+  document.getElementById("size-guide-content").innerHTML = `
+    <p class="eyebrow">FIT SUPPORT / ${escapeHTML(product.category || "APPAREL")}</p>
+    <h2 id="size-guide-title">SIZE GUIDE</h2>
+    <p class="size-guide-product">${escapeHTML(product.name)}</p>
+    <section class="size-guide-section">
+      <h3>SIZE OPTIONS LISTED</h3>
+      <div class="size-guide-sizes">${sizes.map((size) => `<span>${escapeHTML(size)}</span>`).join("")}</div>
+    </section>
+    <section class="size-guide-section size-guide-measurements">
+      <h3>HOW TO COMPARE FIT</h3>
+      <p>Lay a similar garment flat and compare its ${measurements.map(escapeHTML).join(", ")} measurements. Brand sizing can vary by style, so use the source reference for this item when available.</p>
+      <p>All size options shown here come from the product listing.</p>
+    </section>
+    ${sourceLink}`;
+  const backdrop = document.getElementById("size-guide-backdrop");
+  const modal = document.getElementById("size-guide-modal");
+  backdrop.hidden = false;
+  modal.hidden = false;
+  document.body.classList.add("overlay-open");
+  state.sizeGuideTrigger = trigger || document.activeElement;
+  document.getElementById("size-guide-close").focus();
+}
+
+function closeSizeGuide() {
+  document.getElementById("size-guide-backdrop").hidden = true;
+  document.getElementById("size-guide-modal").hidden = true;
+  const quickViewOpen = !document.getElementById("quick-view").hidden;
+  if (!quickViewOpen) document.body.classList.remove("overlay-open");
+  if (state.sizeGuideTrigger?.isConnected) state.sizeGuideTrigger.focus();
+  state.sizeGuideTrigger = null;
+}
+
 function starsHTML(value) {
   const full = Math.round(Number(value) || 0);
   return `<span class="stars" aria-hidden="true">${"★".repeat(full)}${"☆".repeat(5 - full)}</span>`;
@@ -385,7 +445,7 @@ function renderProductCard(product) {
   return `<article class="product-card" data-product-id="${product.id}">
     <div class="product-image-wrap">
       <button class="product-image-button" type="button" data-action="details" data-product="${product.id}" aria-label="View ${escapeHTML(product.name)} details">
-        <img src="${escapeHTML(product.image)}" alt="${escapeHTML(product.name)}" loading="lazy" />
+        <img class="variant-product-image" src="${escapeHTML(imageForColor(product, selectedColor))}" alt="${escapeHTML(product.name)} — ${escapeHTML(selectedColor)}" loading="lazy" />
         ${stock}<span class="quick-view-label">QUICK VIEW <b>↗</b></span>
       </button>
       <span class="product-index">J / 0${products.indexOf(product) + 1}</span>
@@ -396,7 +456,7 @@ function renderProductCard(product) {
     </div>
     <div class="product-options">
       <div class="option-row"><span class="option-label color-label">COLOR — ${escapeHTML(selectedColor.toUpperCase())}</span>${renderColorOptions(product, "card")}</div>
-      <div class="option-row"><span class="option-label">SIZE</span>${renderSizes(product, "card")}</div>
+      <div class="size-option-row"><div class="size-row-head"><span class="option-label">SIZE</span>${renderSizeGuideButton(product, "card")}</div>${renderSizes(product, "card")}</div>
       <button class="add-bag-btn" type="button" data-action="add" data-scope="card" data-product="${product.id}" ${!state.catalogReady || outOfStock ? "disabled" : ""}><span>+</span> ${addLabel} <i>↗</i></button>
     </div>
   </article>`;
@@ -489,6 +549,12 @@ function selectOption(button) {
     if (label) label.textContent = `COLOR — ${state.selections[id].color.toUpperCase()}`;
     const meta = card.querySelector(".product-color-meta");
     if (meta) meta.innerHTML = `${escapeHTML(state.selections[id].color)} <span>/</span> UNISEX`;
+    const image = card.querySelector(".variant-product-image");
+    const product = productById(id);
+    if (image && product) {
+      image.src = imageForColor(product, state.selections[id].color);
+      image.alt = `${product.name} — ${state.selections[id].color}`;
+    }
   } else {
     card.querySelectorAll(`[data-action="size"][data-product="${id}"]`).forEach((chip) => {
       const selected = chip.dataset.size === state.selections[id].size;
@@ -577,7 +643,7 @@ function cartLineHTML(item, index) {
   const variantStock = stockForVariant(product, item.color, item.size);
   const variantQuantity = state.cart.filter((line) => line.id === item.id && line.color === item.color && line.size === item.size).reduce((sum, line) => sum + line.quantity, 0);
   return `<article class="cart-line">
-    <img src="${escapeHTML(product.image)}" alt="" />
+    <img class="variant-product-image" src="${escapeHTML(imageForColor(product, item.color))}" alt="${escapeHTML(product.name)} — ${escapeHTML(item.color)}" />
     <div class="cart-line-copy"><div class="cart-line-top"><div><h3>${escapeHTML(product.name)}</h3><p>${escapeHTML(item.color)} / ${escapeHTML(item.size)}</p></div><strong>${formatMoney(product.price * item.quantity)}</strong></div>
       <div class="cart-line-bottom"><div class="quantity-control" aria-label="Quantity for ${escapeHTML(product.name)}"><button type="button" data-action="quantity" data-index="${index}" data-delta="-1" aria-label="Decrease quantity">−</button><span>${item.quantity}</span><button type="button" data-action="quantity" data-index="${index}" data-delta="1" aria-label="Increase quantity" ${variantQuantity >= Math.min(variantStock, 10) ? "disabled" : ""}>+</button></div><button class="remove-item" type="button" data-action="remove" data-index="${index}">REMOVE</button></div>
     </div>
@@ -625,11 +691,11 @@ function closeCart() {
 function openQuickView(id) {
   const product = productById(id);
   document.getElementById("quick-view-content").innerHTML = `<div class="quick-product" data-product-id="${product.id}">
-    <div class="quick-image"><img src="${escapeHTML(product.image)}" alt="${escapeHTML(product.name)}" /></div>
+    <div class="quick-image"><img class="variant-product-image" src="${escapeHTML(imageForColor(product, state.selections[id].color))}" alt="${escapeHTML(product.name)} — ${escapeHTML(state.selections[id].color)}" /></div>
     <div class="quick-copy"><div class="eyebrow">DROP 06 / ${String(products.indexOf(product) + 1).padStart(2, "0")}</div><div class="rating-row"><span>JACOH / COLLECTION</span><b>DROP 06</b></div>
       <h2>${escapeHTML(product.name)}</h2><p class="quick-color-meta product-color-meta">${escapeHTML(state.selections[id].color)} <span>/</span> UNISEX</p><strong class="quick-price">${formatMoney(product.price)}</strong><p class="quick-description">${escapeHTML(product.description)}</p>
       <div class="quick-option-block"><div class="quick-option-head"><span>COLOR</span><b class="color-label">— ${escapeHTML(state.selections[id].color.toUpperCase())}</b></div>${renderColorOptions(product, "quick")}</div>
-      <div class="quick-option-block"><div class="quick-option-head"><span>SIZE</span><a href="#size-guide" class="size-guide-link">SIZE GUIDE ↗</a></div>${renderSizes(product, "quick")}</div>
+      <div class="quick-option-block"><div class="quick-option-head"><span>SIZE</span>${renderSizeGuideButton(product, "quick")}</div>${renderSizes(product, "quick")}</div>
       <button class="solid-button quick-add" type="button" data-action="add" data-scope="quick" data-product="${product.id}" ${!state.catalogReady || selectedVariantOutOfStock(product) ? "disabled" : ""}>${!state.catalogReady ? "LOADING" : selectedVariantOutOfStock(product) ? "OUT OF STOCK" : "ADD TO BAG"} <span>↗</span></button><p class="quick-note">LOCAL DELIVERY AVAILABLE / TALISAY CITY</p>
       <section class="quick-reviews" data-reviews-for="${escapeHTML(product.id)}"><p class="reviews-empty">Loading reviews…</p></section>
     </div>
@@ -720,7 +786,7 @@ function closeCheckout() {
 function renderCheckout() {
   document.getElementById("checkout-items").innerHTML = state.cart.filter((item) => productById(item.id)).map((item) => {
     const product = productById(item.id);
-    return `<div class="checkout-line"><div class="checkout-thumb"><img src="${product.image}" alt="" /><span>${item.quantity}</span></div><div><strong>${escapeHTML(product.name)}</strong><small>${escapeHTML(item.color)} / ${escapeHTML(item.size)}</small></div><b>${formatMoney(product.price * item.quantity)}</b></div>`;
+    return `<div class="checkout-line"><div class="checkout-thumb"><img class="variant-product-image" src="${escapeHTML(imageForColor(product, item.color))}" alt="${escapeHTML(product.name)} — ${escapeHTML(item.color)}" /><span>${item.quantity}</span></div><div><strong>${escapeHTML(product.name)}</strong><small>${escapeHTML(item.color)} / ${escapeHTML(item.size)}</small></div><b>${formatMoney(product.price * item.quantity)}</b></div>`;
   }).join("");
   const sum = subtotal();
   const delivery = sum >= FREE_DELIVERY ? 0 : DELIVERY_FEE;
@@ -843,6 +909,8 @@ document.addEventListener("click", (event) => {
   if (target.id === "checkout-button") openCheckout();
   if (target.id === "close-checkout") closeCheckout();
   if (target.id === "quick-close" || target.id === "quick-view-backdrop") closeQuickView();
+  if (target.id === "size-guide-close" || target.id === "size-guide-backdrop") closeSizeGuide();
+  if (target.dataset.action === "size-guide") openSizeGuide(target.dataset.product, target);
   if (target.id === "receipt-print") { window.print(); return; }
   if (target.id === "clear-filters") {
     state.filter = "All";
@@ -880,6 +948,7 @@ document.addEventListener("click", (event) => {
 
 document.getElementById("drawer-scrim").addEventListener("click", closeCart);
 document.getElementById("quick-view-backdrop").addEventListener("click", closeQuickView);
+document.getElementById("size-guide-backdrop").addEventListener("click", closeSizeGuide);
 
 document.getElementById("search-input").addEventListener("input", (event) => {
   state.query = event.target.value;
@@ -1000,6 +1069,7 @@ document.addEventListener("submit", async (event) => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
+    if (!document.getElementById("size-guide-modal").hidden) { closeSizeGuide(); return; }
     closeCart();
     closeQuickView();
     closeCheckout();
