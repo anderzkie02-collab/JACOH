@@ -171,7 +171,7 @@ BEGIN
   date_cursor := DATE '2023-01-01';
   WHILE date_cursor <= DATE '2026-12-12' LOOP
     date_key := to_char(date_cursor,'YYYYMMDD')::int;
-    INSERT INTO public.olap_dim_date(
+    INSERT INTO public.olap_dim_date AS inserted_date(
       date_key,calendar_date,calendar_year,calendar_quarter,month_number,month_name,
       day_number,weekday_number,weekday_name
     ) VALUES (
@@ -180,7 +180,7 @@ BEGIN
       extract(day FROM date_cursor)::smallint,extract(dow FROM date_cursor)::smallint+1,
       trim(to_char(date_cursor,'FMDay'))
     ) ON CONFLICT (calendar_date) DO NOTHING
-    RETURNING date_key INTO inserted_key;
+    RETURNING inserted_date.date_key INTO inserted_key;
     IF inserted_key IS NOT NULL THEN
       INSERT INTO public.olap_seed_log(table_name,row_id)
       VALUES('olap_dim_date','SEED-V2:'||inserted_key::text);
