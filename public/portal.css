@@ -607,3 +607,27 @@ body.customer-inquiries-active > :not(#customer-inquiries-page) { display: none 
 :is(#owner-dashboard .waiting-order-row, #owner-dashboard .stock-watch-row, #dashboard-notifications .stock-alert) > div { min-width: 0; overflow-wrap: anywhere; }
 :is(#owner-dashboard .waiting-order-row, #owner-dashboard .stock-watch-row, #dashboard-notifications .stock-alert) > .status-pill { margin: 0; max-width: 100%; justify-self: end; white-space: normal; overflow-wrap: anywhere; }
 :is(#owner-dashboard .waiting-order-row, #owner-dashboard .stock-watch-row, #dashboard-notifications .stock-alert) > .status-pill::before { flex: 0 0 5px; }
+
+.workspace-notification-anchor { position: relative; display: flex; align-items: center; }
+#dashboard-notifications.workspace-notifications-popover {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(390px, calc(100vw - 32px));
+  max-height: min(60vh, 520px);
+  min-height: 0;
+  padding: 14px;
+  overflow-y: auto;
+  box-shadow: 0 16px 36px rgba(20, 21, 17, .18);
+}
+#dashboard-notifications.workspace-notifications-popover .panel-heading h2 { font-size: 19px; line-height: 1.05; }
+@media (max-width: 760px) {
+  #dashboard-notifications.workspace-notifications-popover {
+    position: fixed;
+    top: 58px;
+    right: 12px;
+    width: min(390px, calc(100vw - 24px));
+    max-height: calc(100vh - 76px);
+  }
+}
