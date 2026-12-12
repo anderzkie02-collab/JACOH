@@ -6,7 +6,7 @@ DECLARE
   roll int; mon int; day_num int; order_day date; stamp timestamptz;
   cust_id bigint; owner_id bigint; product record; qty int; subtotal int; disc int; fee int;
   oid text; item_id bigint; order_status text; pay_method text; pay_status text; paid_stamp timestamptz;
-  courier text; phone text := ''; address_text text; line_cost numeric;
+  courier text; phone text := ''; address_text text; line_cost numeric; expire_limit int; cancel_limit int;
 BEGIN
   IF EXISTS (SELECT 1 FROM public.olap_seed_log) THEN
     RAISE EXCEPTION 'Seed log already contains rows; refusing to duplicate seed data.';
@@ -33,6 +33,9 @@ BEGIN
     INSERT INTO public.olap_seed_log(table_name,row_id) VALUES('customers',cust_id::text);
   END LOOP;
   FOR y,annual_count,walk_count IN SELECT * FROM (VALUES(2023,400,220),(2024,475,261),(2025,525,289)) AS years(y,n,w) LOOP
+    online_idx:=0;
+    expire_limit:=CASE y WHEN 2023 THEN 32 WHEN 2024 THEN 38 ELSE 42 END;
+    cancel_limit:=CASE y WHEN 2023 THEN 28 WHEN 2024 THEN 33 ELSE 37 END;
     FOR idx IN 1..annual_count LOOP
       total_orders := total_orders+1;
       roll := 1+floor(random()*100)::int; mon:=1;
@@ -67,8 +70,8 @@ BEGIN
       ELSE
         paid_stamp:=NULL;
         online_idx:=online_idx+1; online_orders:=online_orders+1;
-        IF online_idx<=112 THEN order_status:='cancelled';pay_method:='paymongo';pay_status:='expired';
-        ELSIF online_idx<=210 THEN order_status:='cancelled';pay_method:='cash_on_delivery';pay_status:='due_on_delivery';
+        IF online_idx<=expire_limit THEN order_status:='cancelled';pay_method:='paymongo';pay_status:='expired';
+        ELSIF online_idx<=expire_limit+cancel_limit THEN order_status:='cancelled';pay_method:='cash_on_delivery';pay_status:='due_on_delivery';
         ELSE
           order_status:='completed';
           IF random()<0.5 THEN pay_method:='paymongo';pay_status:='paid';paid_stamp:=stamp+interval '2 hours';
