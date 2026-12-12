@@ -63,7 +63,7 @@ BEGIN
     AND u.id::text=split_part(l.row_id,':',2)
     AND u.account_type='customer'
     AND u.active=0
-    AND u.email LIKE '%.seed%@gmail.com.invalid'
+    AND u.email LIKE '%@gmail.com.test'
     AND NOT EXISTS (SELECT 1 FROM public.customers c WHERE c.user_id=u.id)
     AND NOT EXISTS (SELECT 1 FROM public.sessions s WHERE s.user_id=u.id)
     AND NOT EXISTS (SELECT 1 FROM public.customer_account_suspensions ca WHERE ca.user_id=u.id);
@@ -98,7 +98,8 @@ $rollback$;
 -- row remains so a later, reviewed rollback can identify it.
 DELETE FROM public.olap_seed_log l
 WHERE (l.row_id LIKE 'SEED-V2:%' OR l.row_id LIKE 'SEED-V2-%'
-       OR l.row_id LIKE 'SEED-V3:%' OR l.row_id LIKE 'SEED-V3-%')
+       OR l.row_id LIKE 'SEED-V3:%' OR l.row_id LIKE 'SEED-V3-%'
+       OR (l.table_name='customer_history_refresh' AND l.row_id='SEED-V4:complete'))
   AND (
     (l.table_name='customers' AND NOT EXISTS (
       SELECT 1 FROM public.customers c
@@ -141,6 +142,7 @@ WHERE (l.row_id LIKE 'SEED-V2:%' OR l.row_id LIKE 'SEED-V2-%'
       SELECT 1 FROM public.users u
       WHERE u.id::text=split_part(l.row_id,':',2)
     ))
+    OR (l.table_name='customer_history_refresh' AND l.row_id='SEED-V4:complete')
   );
 
 COMMIT;
