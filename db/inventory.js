@@ -39,6 +39,7 @@ async function loadInventory(pool, settings) {
   const threshold = Number(settings.receipt.lowStockThreshold);
   const [variantRows] = await pool.execute(
     "SELECT v.id variantId,v.product_id productId,p.name productName,p.category,p.image,v.sku,v.color,v.size,v.stock," +
+    "SUM(v.stock) OVER (PARTITION BY p.id) productStock," +
     "COALESCE((SELECT sr.supplier_name FROM stock_receipts sr WHERE sr.variant_id=v.id ORDER BY sr.received_at DESC,sr.id DESC LIMIT 1)," +
     "(SELECT NULLIF(m.reference_id,'') FROM stock_movements m WHERE m.variant_id=v.id AND m.movement_type='restock' ORDER BY m.created_at DESC,m.id DESC LIMIT 1),'') supplier " +
     "FROM product_variants v JOIN products p ON p.id=v.product_id WHERE v.active=1 AND p.active=1 ORDER BY p.name,v.sku"
@@ -46,7 +47,7 @@ async function loadInventory(pool, settings) {
   const inventoryVariants = variantRows.map((row) => ({
     ...row,
     stock: Number(row.stock),
-    status: Number(row.stock) === 0 ? "Out of Stock" : Number(row.stock) <= threshold ? "Low Stock" : "In Stock",
+    status: Number(row.stock) === 0 ? "Out of Stock" : Number(row.productStock) <= threshold ? "Low Stock" : "In Stock",
   }));
 
   const [supplierRows] = await pool.execute(
