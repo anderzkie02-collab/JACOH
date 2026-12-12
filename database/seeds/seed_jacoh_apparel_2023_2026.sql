@@ -288,6 +288,7 @@ BEGIN
         IF day_num<1 THEN day_num:=month_last; END IF;
         order_day := make_date(plan.year_num,month_num,day_num);
       END IF;
+      order_day := least(order_day,make_date(plan.year_num,month_num,month_last));
       stamp := ((order_day+time '10:00')+random()*interval '12 hours') AT TIME ZONE 'Asia/Manila';
 
       lines := '[]'::jsonb;
