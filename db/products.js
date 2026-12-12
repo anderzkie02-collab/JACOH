@@ -65,9 +65,17 @@ function jsonArray(value) {
   }
   return [];
 }
+function jsonObject(value) {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value;
+  if (typeof value === "string") {
+    try { const parsed = JSON.parse(value); return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}; }
+    catch { return {}; }
+  }
+  return {};
+}
 async function loadPublicProducts(pool) {
   const [rows] = await pool.execute(
-    "SELECT p.id,p.seller_id sellerId,p.sku,p.name,p.description,p.category,p.color,p.price,p.image,p.sizes,p.colors," +
+    "SELECT p.id,p.seller_id sellerId,p.sku,p.name,p.description,p.category,p.color,p.price,p.image,p.sizes,p.colors,p.color_images colorImages,p.size_guide_url sizeGuideUrl," +
     "COALESCE((SELECT ROUND(AVG(r.rating),1) FROM product_reviews r WHERE r.product_id=p.id),0) ratingAverage," +
     "(SELECT COUNT(*) FROM product_reviews r WHERE r.product_id=p.id) ratingCount " +
     "FROM products p WHERE p.active=1 ORDER BY p.created_at,p.id LIMIT 500"
@@ -88,6 +96,7 @@ async function loadPublicProducts(pool) {
       id: item.id, sellerId: Number(item.sellerId), sku: item.sku, name: item.name,
       description: item.description, category: item.category, color: item.color,
       price: Number(item.price), image: item.image, sizes: jsonArray(item.sizes), colors: jsonArray(item.colors),
+      colorImages: jsonObject(item.colorImages), sizeGuideUrl: item.sizeGuideUrl || "",
       stock: variants.reduce((sum, row) => sum + row.stock, 0), variants,
       ratingAverage: Number(item.ratingAverage), ratingCount: Number(item.ratingCount)
     };
