@@ -53,7 +53,7 @@ BEGIN
         WHERE p.active=1 AND v.active=1 AND v.stock>0 ORDER BY random() LIMIT 1;
       qty:=1+floor(random()*2)::int; subtotal:=product.price*qty; disc:=0;
       oid:='SEED-'||y::text||'-'||lpad(idx::text,4,'0');
-      address_text:='SEED Sample Address '||lpad(1+floor(random()*60)::int::text,3,'0');
+      address_text:='SEED Sample Address '||lpad((1+floor(random()*60)::int)::text,3,'0');
       IF idx<=walk_count THEN
         walk_idx:=walk_idx+1;
         INSERT INTO public.walk_in_sales(id,customer_id,customer_name,recorded_by,recorded_by_name,subtotal,discount,total,payment_method,notes,created_at)
