@@ -1074,9 +1074,8 @@
     const delayedNotice = data.delayedStockOrders
       ? '<p class="panel-footnote"><span class="status-pill status-new">' + Number(data.delayedStockOrders) + ' DELAYED STOCK ORDER' + (Number(data.delayedStockOrders) === 1 ? "" : "S") + '</span> · Expected arrival has passed and the order is not yet received.</p>'
       : "";
-    return '<section class="dashboard-panel table-panel module-panel" id="inventory"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">STOCK / VARIANT CONTROL</div><h2>INVENTORY</h2></div>' +
-      (data.access.role === "owner" ? '<button class="panel-link" type="button" data-action="add-inventory-receipt">RECEIVE STOCK ↗</button>' : "") +
-      '</div><div class="order-filters inventory-tabs" role="tablist" aria-label="Inventory sections">' + tabs + '</div>' +
+    return '<section class="dashboard-panel table-panel module-panel" id="inventory"><div class="panel-heading panel-heading-table"><div><div class="eyebrow">STOCK / VARIANT CONTROL</div><h2>INVENTORY</h2></div></div>' +
+      '<div class="order-filters inventory-tabs" role="tablist" aria-label="Inventory sections">' + tabs + '</div>' +
       '<section data-inventory-section="inventory-list" id="inventory-list"><div class="product-catalog-filters">' +
       formField("inventorySearch", "SEARCH PRODUCT OR SKU", { required: false, placeholder: "Product name or SKU" }) +
       selectField("inventoryCategory", "CATEGORY", [{ value: "", label: "All categories" }, ...categories.map((value) => ({ value, label: value }))], "", false) +
@@ -1093,7 +1092,9 @@
       '<div class="panel-heading panel-heading-table"><div><div class="eyebrow">CONTACT DIRECTORY</div><h3>SUPPLIERS</h3></div>' +
       (data.access.role === "owner" ? '<button class="panel-link" type="button" data-action="add-supplier">ADD SUPPLIER ↗</button>' : "") +
       '</div><div class="table-scroll"><table><thead><tr><th>SUPPLIER</th><th>PHONE</th><th>EMAIL</th></tr></thead><tbody>' + supplierRows + '</tbody></table></div></section>' +
-      '<section data-inventory-section="stock-received" id="stock-received" hidden><div class="product-catalog-filters">' +
+      '<section data-inventory-section="stock-received" id="stock-received" hidden><div class="panel-heading panel-heading-table"><div><div class="eyebrow">INVENTORY / RECEIPTS</div><h3>STOCK RECEIVED</h3></div>' +
+      (data.access.role === "owner" ? '<button class="panel-link" type="button" data-action="add-inventory-receipt">RECEIVE STOCK ↗</button>' : "") +
+      '</div><div class="product-catalog-filters">' +
       formField("receiptSearch", "SEARCH PRODUCT OR REFERENCE", { required: false, placeholder: "Product, SKU or tracking" }) +
       selectField("receiptSupplier", "SUPPLIER", filterSuppliers, "", false) +
       formField("receiptFrom", "RECEIVED FROM", { type: "date", required: false }) +
