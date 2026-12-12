@@ -560,7 +560,7 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
     productData.enrichProducts(pool, archivedRows.map((item) => ({ ...item, sellerId: Number(item.sellerId), price: Number(item.price), stock: Number(item.stock), active: Boolean(item.active), sizes: parsed(item.sizes), colors: parsed(item.colors) })))
   ]);
   const ownerOnly = roleOf(user) === "owner";
-  const [orders, customerResultRows, customerDirectoryResult, movementResult] = await Promise.all([
+  const [orders, customerResultRows, customerDirectoryResult] = await Promise.all([
     scopedOrderRows(pool, user, 100, transactionScope),
     privateAccess
       ? pool.execute(ownerAccess
@@ -570,12 +570,8 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
     privateAccess
       ? customerDirectoryData.loadCustomerDirectory(pool, transactionScope)
       : Promise.resolve({ customers: [], filterOptions: { statuses: [], types: [] } }),
-    privateAccess
-      ? pool.execute("SELECT m.id,m.product_id productId,p.name productName,p.sku,m.movement_type movementType,m.quantity_delta quantityDelta,m.reference_id referenceId,m.created_at createdAt FROM stock_movements m JOIN products p ON p.id=m.product_id ORDER BY m.created_at DESC LIMIT 100")
-      : Promise.resolve([[]])
   ]);
   const [customers] = customerResultRows;
-  const [movements] = movementResult;
   const [inquiryResult, reviewResult, feedbackCountResult, openInquiryResult, topProductResult] = await Promise.all([
     ownerOnly
       ? pool.execute("SELECT i.id,i.customer_name name,i.customer_email email,i.product_id productId,p.name productName,i.subject,i.message,i.status,i.response,i.created_at createdAt,i.responded_at respondedAt,i.responded_by respondedBy,reply_user.full_name respondentName FROM inquiries i LEFT JOIN products p ON p.id=i.product_id LEFT JOIN users reply_user ON reply_user.id=i.responded_by ORDER BY i.created_at DESC LIMIT 100")
@@ -700,7 +696,6 @@ async function dashboard(pool, user, transactionScope = "all", requestedPeriod =
     customers: customers.map((row) => ({ ...row, id: Number(row.id), orderCount: Number(row.orderCount), lifetimeSpend: Number(row.lifetimeSpend) })),
     customerDirectory: customerDirectoryResult.customers, customerFilterOptions: customerDirectoryResult.filterOptions,
     ...walkInSalesWorkspace,
-    stockMovements: movements.map((row) => ({ ...row, id: Number(row.id), quantityDelta: Number(row.quantityDelta) })),
     inquiries: feedbackInquiries, reviews, feedbackCounts, feedbackTabs, topProducts: topProducts.map((row) => ({ ...row, unitsOrdered: Number(row.unitsOrdered) })),
     dailyRevenue: dailyRevenue.map((row) => ({ ...row, revenue: Number(row.revenue) })), staff, sellers, portalUsers: portalUsers || [], customerAccounts, activity: activityRows
   };
