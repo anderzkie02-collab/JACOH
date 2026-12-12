@@ -1,7 +1,7 @@
 -- Roll back only the synthetic JACOH historical seed batch.
 -- Run only if you intend to remove the SEED-V2/SEED-V3 records described in
 -- JACOH_SEED_FINAL_REPORT_TL.md. This script does not change products, stock,
--- settings, users, or unmarked records.
+-- settings, or unmarked user accounts.
 BEGIN;
 
 DO $rollback$
@@ -44,15 +44,29 @@ BEGIN
   DELETE FROM public.walk_in_sales s
   WHERE s.id = ANY(coalesce(seed_walkin_ids, ARRAY[]::text[]));
 
-  -- Remove only generated non-login contacts that no remaining transaction uses.
+  -- Remove only batch-marked synthetic contacts after their seeded sales are gone.
   DELETE FROM public.customers c
   USING public.olap_seed_log l
   WHERE l.table_name='customers'
     AND l.row_id LIKE 'SEED-V2:%'
     AND c.id::text=split_part(l.row_id,':',2)
-    AND c.email LIKE 'seed-jacoh-v2-%@example.invalid'
+    AND c.address_details->>'seed_batch'='JACOH-HISTORICAL-2023-2026-V2'
     AND NOT EXISTS (SELECT 1 FROM public.orders o WHERE o.customer_id=c.id)
     AND NOT EXISTS (SELECT 1 FROM public.walk_in_sales s WHERE s.customer_id=c.id);
+
+  -- Remove only inactive history-only customer accounts created by the V3
+  -- enrichment script, and only after no customer or session still references them.
+  DELETE FROM public.users u
+  USING public.olap_seed_log l
+  WHERE l.table_name='users'
+    AND l.row_id LIKE 'SEED-V3:%'
+    AND u.id::text=split_part(l.row_id,':',2)
+    AND u.account_type='customer'
+    AND u.active=0
+    AND u.email LIKE '%.seed%@gmail.com.invalid'
+    AND NOT EXISTS (SELECT 1 FROM public.customers c WHERE c.user_id=u.id)
+    AND NOT EXISTS (SELECT 1 FROM public.sessions s WHERE s.user_id=u.id)
+    AND NOT EXISTS (SELECT 1 FROM public.customer_account_suspensions ca WHERE ca.user_id=u.id);
 
   -- Remove only dimensions logged as newly inserted by this batch, and only
   -- when no remaining fact row references them.
@@ -122,6 +136,10 @@ WHERE (l.row_id LIKE 'SEED-V2:%' OR l.row_id LIKE 'SEED-V2-%'
     OR (l.table_name='olap_fact_sales' AND NOT EXISTS (
       SELECT 1 FROM public.olap_fact_sales f
       WHERE f.order_item_id::text=split_part(l.row_id,':',2)
+    ))
+    OR (l.table_name='users' AND NOT EXISTS (
+      SELECT 1 FROM public.users u
+      WHERE u.id::text=split_part(l.row_id,':',2)
     ))
   );
 
