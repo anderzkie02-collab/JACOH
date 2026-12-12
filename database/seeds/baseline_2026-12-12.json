@@ -1,0 +1,29 @@
+{
+  "checkpointDate": "2026-12-12",
+  "timezone": "Asia/Singapore",
+  "repository": "anderzkie02-collab/JACOH-APPAREL",
+  "supabaseProjectRef": "iffowditkjhflleslrap",
+  "organization": "JACOH Apparel",
+  "databaseVersion": "PostgreSQL 17.6",
+  "developmentBranches": 0,
+  "baseline": {
+    "customers": 0,
+    "onlineOrders": 0,
+    "onlineOrderItems": 0,
+    "walkInSales": 0,
+    "walkInSaleItems": 0,
+    "olapFactSales": 0,
+    "existingOlapSeedLogEntries": 4411,
+    "activeProducts": 50,
+    "activeVariants": 420,
+    "activeStockedVariants": 420,
+    "productStockUnits": 3632,
+    "variantStockUnits": 3632,
+    "olapDateDimensionRows": 406,
+    "olapDateDimensionEarliest": "2023-01-03",
+    "olapDateDimensionLatest": "2026-11-30",
+    "olapProductDimensionRows": 2,
+    "olapSellerDimensionRows": 2
+  },
+  "note": "Read-only baseline captured before new seed inserts. The existing olap_seed_log contains records for transaction rows that no longer exist; entries were not changed."
+}
