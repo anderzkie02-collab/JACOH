@@ -6,7 +6,7 @@
 
 ## Resulta ng paglalagay
 
-Nagdagdag ako ng mga bagong synthetic transaction at contact record, at nag-link ng 120 history-only customer account record sa mga online order nila. Walang lumang transaction, produkto, presyo, stock, user, o setting ang pinalitan o binura. Walang seed transaction na lampas sa 12 Disyembre 2026.
+Nagdagdag ako ng mga synthetic transaction at contact record, pagkatapos ay random na hinati ang 120 customer record sa 60 Registered at 60 Walk-in. Walang lumang transaction, produkto, presyo, stock, user, o setting ang pinalitan o binura. Walang transaction na lampas sa 12 Disyembre 2026.
 
 | Taon | Target at aktuwal | Online | Walk-in | Pinakamaagang petsa | Pinakahuling petsa | Completed transactions |
 |---|---:|---:|---:|---|---|---:|
@@ -62,14 +62,16 @@ May data sa lahat ng 16 quarter. Ang Q4 2026 ay hanggang 12 Disyembre lamang.
 - Walang transaction na lampas sa cutoff date.
 - Walang orphan transaction/item na nakita sa audit.
 - Hindi nagbago ang kabuuang stock: **3,632** sa products at **3,632** sa variants.
-- May **120** synthetic customer record na ginawang Registered history entries at naka-link sa lahat ng **918** seeded online order. Bawat isa ay may `users.account_type='customer'` user link, pero naka-inactive at may random na hindi inilabas na password kaya hindi ito login account. Ang generated email ay mukhang Gmail format pero nagtatapos sa reserved `.gmail.com.invalid` domain; hindi ito makakatanggap ng email at hindi ito maaaring mapagkamalang tunay na address. Ang mga ito ay para sa admin order history lamang.
+- May **60 Registered** history record na may inactive `users.account_type='customer'` links, at **60 Walk-in** record na walang login user. Random ang pagkakahati. Lahat ng 120 ay may generated, unique Gmail-style address na walang `seed` o `invalid` sa string at nagtatapos sa reserved `.gmail.com.test` domain; hindi ito makakatanggap ng email. Naka-inactive at may random na hindi inilabas na password ang Registered accounts, kaya pang-admin history lamang ang mga ito.
+- Ang 60 Registered contact ay nasa 30 city/province locations sa Pilipinas. Ang 60 Walk-in contact ay nasa JACOH store area sa Talisay City, Negros Occidental. Ang 918 online order receipt ay may 30 varied barangay/city/province delivery locations sa Pilipinas; walang house number na inimbento.
 - Hindi ko binago ang website code. Sa kasalukuyang OLAP Analytics page, walang Year o Quarter grouping sa selector; hindi rin binabasa ng kasalukuyang OLAP summary endpoint ang walk-in sales. Kaya kumpleto ang database periods, pero hindi maipapakita o mabe-verify sa kasalukuyang UI ang yearly/quarterly trend at drill-down mula Year hanggang Day. Kakailanganin iyon sa hiwalay na app-code step.
-- May rollback SQL file sa branch na ito. Ibinabalik lamang nito ang seed-marked V2/V3 rows at mga customer/dimension row na hindi na ginagamit. Hindi ito awtomatikong pinatakbo.
+- May rollback SQL file sa branch na ito. Ibinabalik lamang nito ang V2/V3 transaction, contact, account at dimension rows at V4 refresh marker ng history batch na ito. Hindi ito awtomatikong pinatakbo.
 - Nasa Git ang baseline manifest/checkpoint; hindi ito full database backup.
 
 ## Mga file sa branch
 
 - `database/seeds/seed_jacoh_apparel_2023_2026.sql` — repeatable, insert-only seed script.
-- `database/seeds/register_seeded_online_customers.sql` — lumikha ng 120 inactive history-only customer account record at i-link ang mga online order.
+- `database/seeds/refresh_seeded_customer_history.sql` — mag-assign ng random na 60/60 Registered/Walk-in split, addresses sa Pilipinas at non-deliverable email.
+- `database/seeds/register_seeded_online_customers.sql` — deprecated; gamitin ang refresh script pagkatapos ng main seed script.
 - `database/seeds/rollback_jacoh_apparel_2023_2026.sql` — rollback para lamang sa transaction, contact, account at dimension rows ng seed batch na ito.
 - `database/seeds/baseline_2026-12-12.json` — baseline counts bago mag-seed.
