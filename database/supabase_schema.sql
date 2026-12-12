@@ -69,6 +69,7 @@ create table if not exists products (
   colors jsonb not null,
   color_images jsonb not null default '{}'::jsonb,
   size_guide_url text,
+  size_guide_chart jsonb,
   stock integer not null default 0 check (stock >= 0),
   active smallint not null default 1,
   created_at timestamptz not null default now(),
